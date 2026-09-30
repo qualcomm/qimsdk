@@ -66,9 +66,6 @@
 #define DEFAULT_OPT_EXECUTION_PROVIDER GST_ML_ONNX_EXECUTION_PROVIDER_CPU
 #define DEFAULT_OPT_OPTIMIZATION_LEVEL \
     GST_ML_ONNX_OPTIMIZATION_LEVEL_ENABLE_EXTENDED
-#define DEFAULT_OPT_HTP_PERFORMANCE_MODE \
-    GST_ML_ONNX_HTP_PERFORMANCE_MODE_DEFAULT
-
 #define GET_OPT_MODEL(s) get_opt_string (s, GST_ML_ONNX_ENGINE_OPT_MODEL)
 #define GET_OPT_EXECUTION_PROVIDER(s) get_opt_enum (s, \
     GST_ML_ONNX_ENGINE_OPT_EXECUTION_PROVIDER, \
@@ -76,9 +73,6 @@
 #define GET_OPT_QNN_BACKEND_PATH(s) get_opt_string (s, \
     GST_ML_ONNX_ENGINE_OPT_QNN_BACKEND_PATH)
 #define QNN_PROVIDER_LIB_PATH "libonnxruntime_providers_qnn.so"
-#define GET_OPT_QNN_HTP_PERFORMANCE_MODE(s) get_opt_enum (s, \
-    GST_ML_ONNX_ENGINE_OPT_QNN_HTP_PERFORMANCE_MODE, \
-    GST_TYPE_ML_ONNX_HTP_PERFORMANCE_MODE, DEFAULT_OPT_HTP_PERFORMANCE_MODE)
 #define GET_OPT_OPTIMIZATION_LEVEL(s) get_opt_enum (s, \
     GST_ML_ONNX_ENGINE_OPT_OPTIMIZATION_LEVEL, \
     GST_TYPE_ML_ONNX_OPTIMIZATION_LEVEL, DEFAULT_OPT_OPTIMIZATION_LEVEL)
@@ -152,42 +146,62 @@ gst_ml_onnx_execution_provider_get_type (void)
   return gtype;
 }
 
-GType
-gst_ml_onnx_htp_performance_mode_get_type (void)
+static const gchar *const htp_perf_mode_names[] = {
+  "default",
+  "extreme_power_saver",
+  "low_power_saver",
+  "power_saver",
+  "high_power_saver",
+  "low_balanced",
+  "balanced",
+  "high_performance",
+  "sustained_high_performance",
+  "burst",
+};
+
+static gboolean
+gst_ml_onnx_parse_htp_perf_mode (const GstStructure *backend_options,
+    const gchar **mode)
 {
-  static GType gtype = 0;
-  static const GEnumValue variants[] = {
-    { GST_ML_ONNX_HTP_PERFORMANCE_MODE_DEFAULT,
-        "Default performance mode", "default"
-    },
-    { GST_ML_ONNX_HTP_PERFORMANCE_MODE_BURST,
-        "Burst (maximum) performance", "burst"
-    },
-    { GST_ML_ONNX_HTP_PERFORMANCE_MODE_BALANCED,
-        "Balanced performance/power", "balanced"
-    },
-    { GST_ML_ONNX_HTP_PERFORMANCE_MODE_LOW_BALANCED,
-        "Low balanced performance", "low-balanced"
-    },
-    { GST_ML_ONNX_HTP_PERFORMANCE_MODE_HIGH_PERFORMANCE,
-        "High performance", "high-performance"
-    },
-    { GST_ML_ONNX_HTP_PERFORMANCE_MODE_EXTREME_POWER,
-        "Extreme power performance", "extreme-power"
-    },
-    { GST_ML_ONNX_HTP_PERFORMANCE_MODE_LOW_POWER,
-        "Low power mode", "low-power"
-    },
-    { GST_ML_ONNX_HTP_PERFORMANCE_MODE_SUSTAINED_HIGH_PERFORMANCE,
-        "Sustained high performance", "sustained-high-performance"
-    },
-    {0, NULL, NULL},
-  };
+  const GValue *value = NULL;
 
-  if (!gtype)
-    gtype = g_enum_register_static ("GstMLOnnxHtpPerformanceMode", variants);
+  *mode = htp_perf_mode_names[0];
 
-  return gtype;
+  if ((NULL == backend_options) ||
+      !gst_structure_has_name (backend_options, "htp") ||
+      !gst_structure_has_field (backend_options, "perf-mode"))
+    return TRUE;
+
+  value = gst_structure_get_value (backend_options, "perf-mode");
+
+  if (G_VALUE_HOLDS_STRING (value)) {
+    const gchar *name = g_value_get_string (value);
+
+    for (guint idx = 0; idx < G_N_ELEMENTS (htp_perf_mode_names); idx++) {
+      if (g_strcmp0 (name, htp_perf_mode_names[idx]) == 0) {
+        *mode = htp_perf_mode_names[idx];
+        return TRUE;
+      }
+    }
+
+    GST_ERROR ("Unknown HTP perf-mode name '%s'!", name);
+    return FALSE;
+  } else if (G_VALUE_HOLDS_INT (value) || G_VALUE_HOLDS_UINT (value)) {
+    gint numeric = G_VALUE_HOLDS_UINT (value) ?
+        (gint) g_value_get_uint (value) : g_value_get_int (value);
+
+    if ((numeric < 0) ||
+        (numeric >= (gint) G_N_ELEMENTS (htp_perf_mode_names))) {
+      GST_ERROR ("HTP perf-mode value %d out of range!", numeric);
+      return FALSE;
+    }
+
+    *mode = htp_perf_mode_names[numeric];
+    return TRUE;
+  }
+
+  GST_ERROR ("HTP perf-mode must be a string name or an integer value!");
+  return FALSE;
 }
 
 GType
@@ -750,36 +764,22 @@ gst_ml_onnx_engine_new (GstStructure * settings)
         return NULL;
       }
 
-      gint htp_perf_mode_enum =
-          GET_OPT_QNN_HTP_PERFORMANCE_MODE (engine->settings);
-      const char *htp_perf_mode_str = NULL;
-      switch (htp_perf_mode_enum) {
-        case GST_ML_ONNX_HTP_PERFORMANCE_MODE_BURST:
-          htp_perf_mode_str = "burst";
-          break;
-        case GST_ML_ONNX_HTP_PERFORMANCE_MODE_BALANCED:
-          htp_perf_mode_str = "balanced";
-          break;
-        case GST_ML_ONNX_HTP_PERFORMANCE_MODE_LOW_BALANCED:
-          htp_perf_mode_str = "low_balanced";
-          break;
-        case GST_ML_ONNX_HTP_PERFORMANCE_MODE_HIGH_PERFORMANCE:
-          htp_perf_mode_str = "high_performance";
-          break;
-        case GST_ML_ONNX_HTP_PERFORMANCE_MODE_EXTREME_POWER:
-          htp_perf_mode_str = "extreme_power";
-          break;
-        case GST_ML_ONNX_HTP_PERFORMANCE_MODE_LOW_POWER:
-          htp_perf_mode_str = "low_power";
-          break;
-        case GST_ML_ONNX_HTP_PERFORMANCE_MODE_SUSTAINED_HIGH_PERFORMANCE:
-          htp_perf_mode_str = "sustained_high_performance";
-          break;
-        case GST_ML_ONNX_HTP_PERFORMANCE_MODE_DEFAULT:
-        default:
-          htp_perf_mode_str = "default";
-          break;
+      GstStructure *backend_options = NULL;
+      const gchar *htp_perf_mode_str = NULL;
+
+      gst_structure_get (engine->settings, GST_ML_ONNX_ENGINE_OPT_BACKEND_OPTIONS,
+          GST_TYPE_STRUCTURE, &backend_options, NULL);
+
+      if (!gst_ml_onnx_parse_htp_perf_mode (
+              backend_options, &htp_perf_mode_str)) {
+        GST_ERROR ("Failed to parse HTP perf-mode from backend-options!");
+        g_clear_pointer (&backend_options, gst_structure_free);
+        api->ReleaseSessionOptions (session_options);
+        gst_ml_onnx_engine_free (engine);
+        return NULL;
       }
+
+      g_clear_pointer (&backend_options, gst_structure_free);
 
       const char* qnn_option_keys[] = {
           "backend_path", "htp_performance_mode"};
