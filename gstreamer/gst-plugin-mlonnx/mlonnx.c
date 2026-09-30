@@ -52,7 +52,7 @@ G_DEFINE_TYPE (GstMLOnnx, gst_ml_onnx, GST_TYPE_BASE_TRANSFORM);
 #define DEFAULT_PROP_EXECUTION_PROVIDER       GST_ML_ONNX_EXECUTION_PROVIDER_CPU
 #define DEFAULT_PROP_OPTIMIZATION_LEVEL       GST_ML_ONNX_OPTIMIZATION_LEVEL_ENABLE_EXTENDED
 #define DEFAULT_PROP_QNN_BACKEND_PATH         NULL
-#define DEFAULT_PROP_QNN_HTP_PERFORMANCE_MODE GST_ML_ONNX_HTP_PERFORMANCE_MODE_DEFAULT
+#define DEFAULT_PROP_BACKEND_OPTIONS          NULL
 #define DEFAULT_PROP_THREADS                  1
 #define DEFAULT_PROP_MIN_BUFFERS              2
 #define DEFAULT_PROP_MAX_BUFFERS              10
@@ -66,7 +66,7 @@ enum
   PROP_MODEL,
   PROP_EXECUTION_PROVIDER,
   PROP_QNN_BACKEND_PATH,
-  PROP_QNN_HTP_PERFORMANCE_MODE,
+  PROP_BACKEND_OPTIONS,
   PROP_OPTIMIZATION_LEVEL,
   PROP_THREADS,
 };
@@ -463,9 +463,8 @@ gst_ml_onnx_change_state (GstElement * element, GstStateChange transition)
           onnx->execution_provider,
           GST_ML_ONNX_ENGINE_OPT_QNN_BACKEND_PATH, G_TYPE_STRING,
           onnx->backend_path,
-          GST_ML_ONNX_ENGINE_OPT_QNN_HTP_PERFORMANCE_MODE,
-          GST_TYPE_ML_ONNX_HTP_PERFORMANCE_MODE,
-          onnx->htp_performance_mode,
+          GST_ML_ONNX_ENGINE_OPT_BACKEND_OPTIONS, GST_TYPE_STRUCTURE,
+          onnx->backend_options,
           GST_ML_ONNX_ENGINE_OPT_OPTIMIZATION_LEVEL,
           GST_TYPE_ML_ONNX_OPTIMIZATION_LEVEL,
           onnx->optimization_level,
@@ -574,9 +573,9 @@ gst_ml_onnx_set_property (GObject * object, guint prop_id,
       g_free (onnx->backend_path);
       onnx->backend_path = g_strdup (g_value_get_string (value));
       break;
-    case PROP_QNN_HTP_PERFORMANCE_MODE:
-      onnx->htp_performance_mode =
-          (GstMLOnnxHtpPerformanceMode) g_value_get_enum (value);
+    case PROP_BACKEND_OPTIONS:
+      g_clear_pointer (&onnx->backend_options, gst_structure_free);
+      onnx->backend_options = GST_STRUCTURE_CAST (g_value_dup_boxed (value));
       break;
     case PROP_OPTIMIZATION_LEVEL:
       onnx->optimization_level = (GstMLOnnxOptimizationLevel) g_value_get_enum (value);
@@ -606,8 +605,9 @@ gst_ml_onnx_get_property (GObject * object, guint prop_id, GValue * value,
     case PROP_QNN_BACKEND_PATH:
       g_value_set_string (value, onnx->backend_path);
       break;
-    case PROP_QNN_HTP_PERFORMANCE_MODE:
-      g_value_set_enum (value, onnx->htp_performance_mode);
+    case PROP_BACKEND_OPTIONS:
+      if (onnx->backend_options)
+        g_value_set_boxed (value, onnx->backend_options);
       break;
     case PROP_OPTIMIZATION_LEVEL:
       g_value_set_enum (value, onnx->optimization_level);
@@ -630,6 +630,8 @@ gst_ml_onnx_finalize (GObject * object)
     g_free (onnx->backend_path);
     onnx->backend_path = NULL;
   }
+
+  g_clear_pointer (&onnx->backend_options, gst_structure_free);
 
   if (onnx->outinfo != NULL)
     gst_ml_info_free (onnx->outinfo);
@@ -673,13 +675,12 @@ gst_ml_onnx_class_init (GstMLOnnxClass * klass)
           "Provide the QNN backend library path for execution-provider 'qnn'.",
           DEFAULT_PROP_QNN_BACKEND_PATH,
           G_PARAM_CONSTRUCT | G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS));
-  g_object_class_install_property (gobject, PROP_QNN_HTP_PERFORMANCE_MODE,
-      g_param_spec_enum ("htp-performance-mode", "HTP Performance Mode",
-          "QNN HTP performance mode. Applicable only when "
-          "execution-provider is 'qnn'.",
-          GST_TYPE_ML_ONNX_HTP_PERFORMANCE_MODE,
-          DEFAULT_PROP_QNN_HTP_PERFORMANCE_MODE,
-          G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS));
+  g_object_class_install_property (gobject, PROP_BACKEND_OPTIONS,
+      g_param_spec_boxed ("backend-options", "Backend Options",
+          "Backend specific options, e.g. \"htp,perf-mode=burst\" or "
+          "\"htp,perf-mode=6\" to set the QNN HTP performance mode.",
+          GST_TYPE_STRUCTURE,
+          G_PARAM_CONSTRUCT | G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS));
   g_object_class_install_property (gobject, PROP_OPTIMIZATION_LEVEL,
       g_param_spec_enum ("optimization-level", "Optimization Level",
           "ONNX Runtime graph optimization level",
@@ -726,7 +727,7 @@ gst_ml_onnx_init (GstMLOnnx * onnx)
   onnx->model = DEFAULT_PROP_MODEL;
   onnx->execution_provider = DEFAULT_PROP_EXECUTION_PROVIDER;
   onnx->backend_path = DEFAULT_PROP_QNN_BACKEND_PATH;
-  onnx->htp_performance_mode = DEFAULT_PROP_QNN_HTP_PERFORMANCE_MODE;
+  onnx->backend_options = DEFAULT_PROP_BACKEND_OPTIONS;
   onnx->optimization_level = DEFAULT_PROP_OPTIMIZATION_LEVEL;
   onnx->n_threads = DEFAULT_PROP_THREADS;
 
