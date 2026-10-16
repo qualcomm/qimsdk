@@ -1,0 +1,16 @@
+/*
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
+ * SPDX-License-Identifier: BSD-3-Clause-Clear
+ */
+
+#ifndef __GST_QTI_IMAGE_STITCH_CONFIG_H__
+#define __GST_QTI_IMAGE_STITCH_CONFIG_H__
+
+#define PACKAGE         "gst-plugins-qcom"
+#define PACKAGE_VERSION "@PROJECT_VERSION@"
+#define PACKAGE_LICENSE "BSD"
+#define PACKAGE_SUMMARY "Qualcomm open-source GStreamer Plug-in for stitching buffers from " \
+    "2 streams into single output buffer"
+#define PACKAGE_ORIGIN  "Unknown package origin"
+
+#endif // __GST_QTI_IMAGE_STITCH_CONFIG_H__
