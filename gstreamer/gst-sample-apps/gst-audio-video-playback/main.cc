@@ -302,19 +302,20 @@ main (gint argc, gchar *argv[])
   GstElement *pipeline = NULL;
   GstVideoAppContext *appctx = NULL;
   gboolean ret = FALSE;
+  gboolean use_default_case = (argc == 1);
   guint intrpt_watch_id = 0;
-
-  // If the user only provided the application name, print the help option
-  if (argc < 2) {
-    g_print ("\n usage: gst-audio-video-playback --help \n");
-    return -1;
-  }
 
   // Create the application context
   appctx = gst_app_context_new ();
   if (NULL == appctx) {
     g_printerr ("Failed app context Initializing: Unknown error!\n");
     return -1;
+  }
+
+  // Use AVC + MP3 defaults only when invoked without command-line arguments.
+  if (use_default_case) {
+    appctx->vc_format = GST_VCODEC_AVC;
+    appctx->ac_format = GST_ACODEC_MP3;
   }
 
   // Configure input parameters
