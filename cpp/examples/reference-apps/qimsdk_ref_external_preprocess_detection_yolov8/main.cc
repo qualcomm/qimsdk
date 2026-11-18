@@ -56,13 +56,13 @@ inline void nv12_to_rgb(uint8_t y, uint8_t u, uint8_t v,
 bool convert_nv12_to_nhwc_i8(const MLVideoImage& image,
                              const MLVideoBlit* blit,
                              MLTensor& tensor) {
-  if (tensor.type != MLTensorType::Int8 || tensor.data == nullptr ||
+  if (tensor.type != MLTensorType::UInt8 || tensor.data == nullptr ||
       tensor.dimensions.size() != 4 || tensor.dimensions[0] != 1 ||
       tensor.dimensions[3] != 3 || image.format != "NV12" ||
       image.planes.size() < 2 || image.width == 0 || image.height == 0) {
     std::cout << "preprocess failed: invalid input/output contract"
               << " | tensor.type=" << static_cast<int>(tensor.type)
-              << "(expect Int8)"
+              << " (expect UInt8)"
               << " | tensor.data=" << tensor.data
               << " | tensor.dims.size=" << tensor.dimensions.size();
     if (!tensor.dimensions.empty()) {
