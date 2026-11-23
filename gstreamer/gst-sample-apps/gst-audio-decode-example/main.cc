@@ -69,7 +69,7 @@ gst_app_context_new ()
   ctx->mloop = NULL;
   ctx->plugins = NULL;
   ctx->input_file = NULL;
-  ctx->format = GST_ADECODE_WAV;
+  ctx->format = GST_ADECODE_MP3;
 
   return ctx;
 }
@@ -233,11 +233,6 @@ main (gint argc, gchar *argv[])
   gboolean ret = FALSE;
   guint intrpt_watch_id = 0;
 
-  // If the user only provided the application name, print the help option
-  if (argc < 2) {
-    g_print ("\n usage: gst-audio-decode-example --help \n");
-    return -1;
-  }
 
   // Create the application context
   appctx = gst_app_context_new ();
@@ -246,14 +241,9 @@ main (gint argc, gchar *argv[])
     return -1;
   }
 
-  // Create the default media directory and input path.
-  if (!create_default_media_dir ()) {
-    g_printerr ("\n Failed to create the default media directory.\n");
-    gst_app_context_free (appctx);
-    return -1;
-  }
+  // Set the default MP3 input path for IDE launches without arguments.
   appctx->input_file = g_build_filename (g_get_home_dir (),
-      "Downloads", "qimsdk_samples", "media", "audio.wav", NULL);
+      "Downloads", "qimsdk_samples", "media", "audio.mp3", NULL);
   if (appctx->input_file == NULL) {
     g_printerr ("\n Failed to create the default input path.\n");
     gst_app_context_free (appctx);
