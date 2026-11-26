@@ -4,6 +4,11 @@ add_executable(${TEST_TARGET}
   main.cc
 )
 
+find_package(PkgConfig)
+
+# Resolve required cairo library from pkg-config.
+pkg_check_modules(CAIRO REQUIRED cairo)
+
 target_include_directories(${TEST_TARGET} PRIVATE
   ${GST_INCLUDE_DIRS}
 )
@@ -11,7 +16,7 @@ target_include_directories(${TEST_TARGET} PRIVATE
 target_link_libraries(${TEST_TARGET} PRIVATE
   qimsdk-app-builder
   ${GST_LIBRARIES}
-  cairo
+  ${CAIRO_LIBRARIES}
 )
 
 install(
