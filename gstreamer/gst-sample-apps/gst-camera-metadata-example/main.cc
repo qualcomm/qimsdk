@@ -25,6 +25,7 @@
  */
 
 #include <cmath>
+#include <cstring>
 
 #include <glib-unix.h>
 #include <gst/gst.h>
@@ -65,6 +66,7 @@ namespace camera = qmmf;
 #define PAUSED_STATE_OPTION            "2"
 #define PLAYING_STATE_OPTION           "3"
 #define CHECK_METADATA_OPTION          "4"
+#define CAPTURE_META_OPTION            "5"
 
 #define QUIT_OPTION                    "q"
 #define MENU_BACK_OPTION               "b"
@@ -96,7 +98,21 @@ namespace camera = qmmf;
   "\nOutput:\n" \
   "  Upon execution, the application will generate an output for preview " \
   "on the display. \n Once the use case started, it requires user input to " \
-  " list all the camera tags and set/get tag values.\n"
+  " list all the camera tags and set/get tag values.\n" \
+  "\nSnapshot with current camera settings (e.g. exposure compensation) " \
+  "in STILL mode:\n" \
+  "  gst-camera-metadata-example -p \"qtiqmmfsrc name=camera " \
+  "video_0::type=preview ! video/x-raw,format=NV12,width=1280,height=720," \
+  "framerate=30/1 ! queue ! appsink name=sink emit-signals=true async=false " \
+  "enable-last-sample=false camera.image_1 ! image/jpeg,width=1920," \
+  "height=1080,framerate=30/1 ! multifilesink location=/tmp/snapshot_%d.jpg " \
+  "async=false\"\n" \
+  "  1. Set the pipeline to PLAYING (option 3).\n" \
+  "  2. Set tags in video-metadata (option 4 -> 1 -> 5), e.g. " \
+  "'spectra.control aeExposureCompensation'.\n" \
+  "  3. Choose 'Capture with META' (option 5), select capture-image or " \
+  "dynamic-capture-image and choose the still capture mode.\n" \
+  "  The current video-metadata is applied to every snapshot request.\n"
 
 typedef enum {
   VIDEO_METADATA_OPTION = 1,
@@ -205,6 +221,13 @@ gst_sample_release (GstSample * sample)
 #if GST_VERSION_MAJOR >= 1 && GST_VERSION_MINOR > 14
   gst_sample_set_buffer (sample, NULL);
 #endif
+}
+
+static void
+gst_camera_metadata_release (gpointer data)
+{
+  ::camera::CameraMetadata *meta = (::camera::CameraMetadata*) data;
+  delete meta;
 }
 
 static GstElement*
@@ -1715,12 +1738,18 @@ print_pipeline_options (GstElement * pipeline)
   APPEND_OTHER_OPTS_SECTION (options);
   g_string_append_printf (options, "   (%s) %-25s: %s\n", CHECK_METADATA_OPTION,
       "META", "Check or set metadata in READY/PAUSED/PLAYING state");
+  g_string_append_printf (options, "   (%s) %-25s: %s\n", CAPTURE_META_OPTION,
+      "Capture with META",
+      "Capture images with current video-metadata in PLAYING state");
   g_string_append_printf (options, "   (%s) %-25s: %s\n", QUIT_OPTION,
       "Quit", "Exit the application");
 
   g_print ("%s", options->str);
   g_string_free (options, TRUE);
 }
+
+static gboolean
+capture_with_metadata (GstAppContext * appctx);
 
 static gboolean
 gst_pipeline_menu (GstAppContext *appctx, GstElement ** element, gchar ** prop)
@@ -1781,6 +1810,10 @@ gst_pipeline_menu (GstAppContext *appctx, GstElement ** element, gchar ** prop)
       active = FALSE;
       goto exit;
     }
+
+  } else if (g_str_equal (input, CAPTURE_META_OPTION)) {
+    active = capture_with_metadata (appctx);
+    goto exit;
 
   } else if (g_str_equal (input, QUIT_OPTION)) {
     g_print ("\nQuit pressed!!\n");
@@ -1877,14 +1910,132 @@ print_element_options (GstElement * element, GstStructure * signals)
   g_string_free (options, TRUE);
 }
 
+static guint
+count_request_groups (const gchar * groups)
+{
+  const gchar *ptr = groups;
+  guint n_groups = 0;
+
+  while (ptr != NULL && *ptr != '\0') {
+    const gchar *end = NULL;
+    gboolean has_digit = FALSE;
+    guint repeat = 1;
+
+    while (g_ascii_isspace (*ptr) || *ptr == ',')
+      ptr++;
+
+    if (*ptr == '\0')
+      break;
+
+    // Optional repeat prefix "N*".
+    if (g_ascii_isdigit (*ptr)) {
+      gchar *endptr = NULL;
+      guint64 number = g_ascii_strtoull (ptr, &endptr, 10);
+      const gchar *next = endptr;
+
+      while (g_ascii_isspace (*next))
+        next++;
+
+      if (*next == '*') {
+        repeat = (guint) number;
+        ptr = next + 1;
+      }
+    }
+
+    while (g_ascii_isspace (*ptr))
+      ptr++;
+
+    if (*ptr != '<' || (end = strchr (ptr, '>')) == NULL)
+      return 0;
+
+    for (const gchar *c = ptr + 1; c < end; c++)
+      has_digit |= g_ascii_isdigit (*c) ? TRUE : FALSE;
+
+    if (has_digit)
+      n_groups += repeat;
+
+    ptr = end + 1;
+  }
+
+  return n_groups;
+}
+
+static GPtrArray *
+prepare_capture_metas (GstElement * camsrc, GSignalQuery * query,
+    GValue * arguments)
+{
+  ::camera::CameraMetadata *meta = nullptr;
+  GPtrArray *metas = NULL;
+  const gchar *groups = NULL;
+  gboolean has_count = FALSE;
+  guint count = 0, n_metas = 0, num = 0;
+
+  // Find the image/burst count and the request group string by type.
+  for (num = 0; num < query->n_params; num++) {
+    GType gtype = query->param_types[num] & ~G_SIGNAL_TYPE_STATIC_SCOPE;
+
+    if (gtype == G_TYPE_UINT && !has_count) {
+      count = g_value_get_uint (&arguments[num + 1]);
+      has_count = TRUE;
+    } else if (gtype == G_TYPE_STRING && groups == NULL) {
+      groups = g_value_get_string (&arguments[num + 1]);
+    }
+  }
+
+  if (g_str_equal (query->signal_name, "dynamic-capture-image")) {
+    guint n_groups = count_request_groups (groups);
+
+    if (n_groups == 0) {
+      g_printerr ("ERROR: Request group must contain at least one non-empty "
+          "group (e.g. '<0>' or '2*<0,1>') when capturing with metadata!\n");
+      return NULL;
+    }
+
+    n_metas = n_groups * count;
+  } else {
+    n_metas = count;
+  }
+
+  if (n_metas == 0) {
+    g_printerr ("ERROR: Number of snapshot requests must be greater than 0!\n");
+    return NULL;
+  }
+
+  g_object_get (G_OBJECT (camsrc), "video-metadata", &meta, NULL);
+
+  if (meta == NULL) {
+    g_printerr ("ERROR: Failed to get video-metadata!\n");
+    return NULL;
+  }
+
+  if (meta->exists (ANDROID_CONTROL_AE_EXPOSURE_COMPENSATION))
+    g_print ("\nExposure compensation applied to snapshots: %d\n",
+        meta->find (ANDROID_CONTROL_AE_EXPOSURE_COMPENSATION).data.i32[0]);
+
+  metas = g_ptr_array_new_full (n_metas, gst_camera_metadata_release);
+
+  // Each request gets its own copy, qtiqmmfsrc copies them before returning.
+  for (num = 0; num < n_metas; num++)
+    g_ptr_array_add (metas, new ::camera::CameraMetadata (*meta));
+
+  delete meta;
+
+  g_print ("Applying current video-metadata to %u snapshot request(s).\n",
+      n_metas);
+
+  return metas;
+}
+
 static gboolean
 gst_signal_menu (GstElement * element, GAsyncQueue * messages,
-    const guint signal_id)
+    const guint signal_id, gboolean with_meta)
 {
   GValue *arguments = NULL, value = G_VALUE_INIT;
   GSignalQuery query;
   gchar *input = NULL, *status = NULL;
-  guint num = 0;
+  GPtrArray *metas = NULL;
+  gboolean emit = TRUE;
+  guint num = 0, metas_idx = 0;
 
   // Query the signal parameters.
   g_signal_query (signal_id, &query);
@@ -1904,9 +2055,12 @@ gst_signal_menu (GstElement * element, GAsyncQueue * messages,
     // Initilaize the GValue container for current argument.
     g_value_init (&arguments[num + 1], gtype);
 
-    // TODO Ignore arguments of type GPtrArray, for now.
-    if (gtype == G_TYPE_PTR_ARRAY)
+    // GPtrArray arguments are filled with the capture metadata if requested,
+    // otherwise they are left empty.
+    if (gtype == G_TYPE_PTR_ARRAY) {
+      metas_idx = num + 1;
       continue;
+    }
 
     info = g_string_new (NULL);
 
@@ -1946,19 +2100,37 @@ gst_signal_menu (GstElement * element, GAsyncQueue * messages,
     g_string_free (info, TRUE);
   }
 
+  if (with_meta) {
+    if (metas_idx == 0)
+      g_printerr ("ERROR: Signal '%s' has no metadata argument!\n",
+          query.signal_name);
+    else if ((metas = prepare_capture_metas (element, &query, arguments)))
+      g_value_set_boxed (&arguments[metas_idx], metas);
+
+    emit = (metas != NULL);
+  }
+
   g_value_init (&value, query.return_type);
-  g_signal_emitv (arguments, signal_id, 0, &value);
+
+  if (emit) {
+    g_signal_emitv (arguments, signal_id, 0, &value);
+
+    status = gst_value_serialize (&value);
+    g_print ("\n Signal return value: '%s'\n", status);
+    g_free (status);
+  } else {
+    g_print ("\n Signal '%s' was not emitted.\n", query.signal_name);
+  }
 
   for (num = 0; num < (query.n_params + 1); num++)
     g_value_reset (&arguments[num]);
 
   g_free (arguments);
 
-  status = gst_value_serialize (&value);
-  g_value_reset (&value);
+  if (metas != NULL)
+    g_ptr_array_unref (metas);
 
-  g_print ("\n Signal return value: '%s'\n", status);
-  g_free (status);
+  g_value_reset (&value);
 
   return TRUE;
 }
@@ -1984,7 +2156,7 @@ gst_element_menu (GstElement ** element, GAsyncQueue * messages)
     guint signal_id = 0;
 
     gst_structure_get_uint (signals, input, &signal_id);
-    active = gst_signal_menu (*element, messages, signal_id);
+    active = gst_signal_menu (*element, messages, signal_id, FALSE);
   } else if (active && g_str_equal (input, MENU_BACK_OPTION)) {
     gst_object_unref (*element);
     *element = NULL;
@@ -1995,6 +2167,64 @@ gst_element_menu (GstElement ** element, GAsyncQueue * messages)
   g_free (input);
 
   gst_structure_free (signals);
+
+  return active;
+}
+
+static gboolean
+capture_with_metadata (GstAppContext * appctx)
+{
+  GstElement *camsrc = NULL;
+  GstStructure *signals = NULL;
+  GstState state = GST_STATE_VOID_PENDING;
+  gchar *input = NULL;
+  gboolean active = TRUE;
+
+  gst_element_get_state (appctx->pipeline, &state, NULL, 0);
+
+  if (state != GST_STATE_PLAYING) {
+    g_print ("\nCapture with metadata is only available in PLAYING state.\n");
+    return TRUE;
+  }
+
+  if ((camsrc =
+      get_element_from_pipeline (appctx->pipeline, "qtiqmmfsrc")) == NULL) {
+    g_printerr ("ERROR: No camera plugin found in pipeline!\n");
+    return TRUE;
+  }
+
+  g_print ("\nThe current video-metadata (including tags set through option "
+      "%s) will be applied to every snapshot request.\n",
+      CHECK_METADATA_OPTION);
+
+  signals = gst_structure_new_empty ("signals");
+  print_element_options (camsrc, signals);
+
+  g_print ("\n\nChoose capture-image or dynamic-capture-image: ");
+
+  // If FALSE is returned termination signal has been issued.
+  active = wait_stdin_message (appctx->messages, &input);
+
+  if (active && gst_structure_has_field (signals, input)) {
+    guint signal_id = 0;
+    GSignalQuery query;
+
+    gst_structure_get_uint (signals, input, &signal_id);
+    g_signal_query (signal_id, &query);
+
+    if (g_str_equal (query.signal_name, "capture-image") ||
+        g_str_equal (query.signal_name, "dynamic-capture-image"))
+      active = gst_signal_menu (camsrc, appctx->messages, signal_id, TRUE);
+    else
+      g_print ("Signal '%s' does not take capture metadata.\n",
+          query.signal_name);
+  } else if (active && !g_str_equal (input, MENU_BACK_OPTION)) {
+    g_print ("Invalid option: '%s'\n", input);
+  }
+
+  g_free (input);
+  gst_structure_free (signals);
+  gst_object_unref (camsrc);
 
   return active;
 }
