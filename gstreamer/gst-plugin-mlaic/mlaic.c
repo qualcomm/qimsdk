@@ -517,6 +517,37 @@ gst_ml_aic_src_worker_task (gpointer userdata)
   }
 }
 
+static void
+gst_ml_aic_match_type (GstCaps * caps, const GstCaps * reference)
+{
+  GstStructure *structure = NULL;
+  const GValue *ftype = NULL;
+  const GValue *rtype = NULL;
+  guint idx = 0, size = 0;
+
+  ftype = gst_structure_get_value (
+      gst_caps_get_structure (reference, 0), "type");
+
+  if (!ftype || !G_VALUE_HOLDS_STRING (ftype))
+    return;
+
+  structure = gst_caps_get_structure (caps, 0);
+  rtype = gst_structure_get_value (structure, "type");
+
+  if (!rtype || !GST_VALUE_HOLDS_ARRAY (rtype))
+    return;
+
+  size = gst_value_array_get_size (rtype);
+
+  for (idx = 0; idx < size; idx++) {
+    if (gst_value_compare (gst_value_array_get_value (rtype, idx),
+            ftype) != GST_VALUE_EQUAL)
+      return;
+  }
+
+  gst_structure_set_value (structure, "type", ftype);
+}
+
 static GstCaps *
 gst_ml_aic_query_caps (GstMLAic * mlaic, GstPad * pad, GstCaps * filter)
 {
@@ -567,8 +598,15 @@ gst_ml_aic_query_caps (GstMLAic * mlaic, GstPad * pad, GstCaps * filter)
   GST_DEBUG_OBJECT (pad, "ML caps: %" GST_PTR_FORMAT, caps);
 
   if (filter) {
-    GstCaps *intersection  =
-        gst_caps_intersect_full (filter, caps, GST_CAPS_INTERSECT_FIRST);
+    GstCaps *intersection = NULL;
+
+    caps = gst_caps_make_writable (caps);
+
+    // Collapse an array type to a single string type when all entries match.
+    gst_ml_aic_match_type (caps, filter);
+
+    intersection = gst_caps_intersect_full (filter, caps,
+        GST_CAPS_INTERSECT_FIRST);
     gst_caps_unref (caps);
     caps = intersection;
   }
@@ -606,6 +644,11 @@ gst_ml_aic_accept_caps (GstMLAic * mlaic, GstPad * pad, GstCaps * caps)
   }
 
   GST_DEBUG_OBJECT (pad, "ML caps: %" GST_PTR_FORMAT, mlcaps);
+
+  mlcaps = gst_caps_make_writable (mlcaps);
+
+  // Collapse an array type to a single string type when all entries match.
+  gst_ml_aic_match_type (mlcaps, caps);
 
   if (!gst_caps_can_intersect (caps, mlcaps)) {
     GST_WARNING_OBJECT (pad, "Caps can't intersect!");
