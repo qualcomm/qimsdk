@@ -1114,7 +1114,7 @@ create_pipe (GstAppsContext * appctx, GstAppOptions * options)
   // signal-fps-measurements, text-overlay and video-sink
   g_object_set (G_OBJECT (fpsdisplaysink), "signal-fps-measurements",
       TRUE, NULL);
-  g_object_set (G_OBJECT (fpsdisplaysink), "text-overlay", TRUE, NULL);
+  g_object_set (G_OBJECT (fpsdisplaysink), "text-overlay", FALSE, NULL);
   g_object_set (G_OBJECT (fpsdisplaysink), "video-sink", waylandsink, NULL);
 
   // 2.9 Set the properties of pad_filter for negotiation with qtivcomposer
