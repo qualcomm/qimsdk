@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cerrno>
 #include <cstdlib>
 #include <cmath>
 #include <map>
@@ -213,6 +214,16 @@ struct _GstMLQnnEngine
   // Device Platform Information.
   const QnnDevice_PlatformInfo_t *device_platform;
 
+  // Number of cores the backend enumerated for the selected device, before
+  // any core selection is applied. Greater than one means the backend is
+  // capable of multi core execution, zero means the backend does not expose
+  // core information at all.
+  guint32                        n_cores;
+  // Narrowed down copy of the selected hardware device, used when a single
+  // core is requested. Owned by the engine, the core info array it points to
+  // is owned by the backend.
+  QnnDevice_HardwareDeviceInfo_t *hw_device_single_core;
+
   // QNN HTP power configuration id, used to set the DCVS performance mode.
   uint32_t                       power_config_id;
   gboolean                       has_power_config_id;
@@ -321,6 +332,79 @@ gst_ml_qnn_parse_htp_perf_mode (const GstStructure *backend_options,
 
   GST_ERROR ("HTP perf-mode must be a string name or an integer value!");
   return FALSE;
+}
+
+// Reads the "core-id" field of a "htp" backend-options structure. Leaves the
+// core id at the reserved default when the field is absent, which keeps every
+// core of the selected device enabled.
+static gboolean
+gst_ml_qnn_parse_core_id (const GstStructure *backend_options, guint *core_id)
+{
+  const GValue *value = nullptr;
+
+  *core_id = GST_ML_QNN_ENGINE_DEFAULT_CORE_ID;
+
+  if ((nullptr == backend_options) ||
+      !gst_structure_has_name (backend_options, "htp") ||
+      !gst_structure_has_field (backend_options, "core-id"))
+    return TRUE;
+
+  value = gst_structure_get_value (backend_options, "core-id");
+
+  if (G_VALUE_HOLDS_UINT (value)) {
+    *core_id = g_value_get_uint (value);
+    return TRUE;
+  } else if (G_VALUE_HOLDS_INT (value)) {
+    gint numeric = g_value_get_int (value);
+
+    if (numeric < 0) {
+      GST_ERROR ("HTP core-id value %d must not be negative!", numeric);
+      return FALSE;
+    }
+
+    *core_id = (guint) numeric;
+    return TRUE;
+  } else if (G_VALUE_HOLDS_STRING (value)) {
+    // A structure parsed from a string without an explicit type, as in
+    // backend-options="htp,core-id=1", carries its fields as strings.
+    const gchar *string = g_value_get_string (value);
+    gchar *end = nullptr;
+    guint64 numeric = 0;
+
+    errno = 0;
+    numeric = g_ascii_strtoull (string, &end, 10);
+
+    if ((0 != errno) || (nullptr == end) || (end == string) || ('\0' != *end) ||
+        (numeric > G_MAXUINT)) {
+      GST_ERROR ("HTP core-id '%s' is not a valid core id!",
+          GST_STR_NULL (string));
+      return FALSE;
+    }
+
+    *core_id = (guint) numeric;
+    return TRUE;
+  }
+
+  GST_ERROR ("HTP core-id must be an integer value!");
+  return FALSE;
+}
+
+// Core enumeration is currently only reported by the HTP backend, so the
+// coreType of an enumerated core is a QnnHtpDevice_CoreType_t. Decode it for
+// the logs, the raw numeric value says very little to a reader.
+static const gchar *
+gst_ml_qnn_core_type_to_string (uint32_t coretype)
+{
+  switch (coretype) {
+    case QNN_HTP_CORE_TYPE_NSP:
+      return "NSP";
+    case QNN_HTP_CORE_TYPE_HPASS:
+      return "HPASS";
+    default:
+      break;
+  }
+
+  return "unknown";
 }
 
 static gboolean
@@ -643,6 +727,8 @@ gst_ml_qnn_create_device_config (GstMLQnnEngine *engine,
   }
 
   guint backend_device_id = 0;
+  guint core_id = GST_ML_QNN_ENGINE_DEFAULT_CORE_ID;
+  GstStructure *backend_options = nullptr;
   QnnDevice_HardwareDeviceInfo_t* hw_device_info =
       engine->device_platform->v1.hwDevices;
   QnnDevice_HardwareDeviceInfo_t* hw_device_info_chosen = nullptr;
@@ -661,6 +747,91 @@ gst_ml_qnn_create_device_config (GstMLQnnEngine *engine,
   if (nullptr == hw_device_info_chosen) {
     GST_ERROR ("Failed to get device with id = %u.", backend_device_id);
     return FALSE;
+  }
+
+  // Record the multi core capability of the selected device, queried straight
+  // from the backend rather than derived from the platform.
+  engine->n_cores = hw_device_info_chosen->v1.numCores;
+
+  GST_INFO ("Device id %u enumerates %u core(s)", backend_device_id,
+      engine->n_cores);
+
+  gst_structure_get (engine->settings, GST_ML_QNN_ENGINE_OPT_BACKEND_OPTIONS,
+      GST_TYPE_STRUCTURE, &backend_options, NULL);
+
+  if (!gst_ml_qnn_parse_core_id (backend_options, &core_id)) {
+    GST_ERROR ("Failed to parse core-id from backend-options!");
+    g_clear_pointer (&backend_options, gst_structure_free);
+    return FALSE;
+  }
+
+  g_clear_pointer (&backend_options, gst_structure_free);
+
+  if (GST_ML_QNN_ENGINE_DEFAULT_CORE_ID == core_id) {
+    // No core selection requested, leave every core of the device enabled so
+    // that backends able to spread the execution keep doing so.
+    GST_DEBUG ("No core selected, leaving the core selection to the backend");
+  } else if ((0 == hw_device_info_chosen->v1.numCores) ||
+      (nullptr == hw_device_info_chosen->v1.cores)) {
+    // The backend does not enumerate cores for this device, so there is
+    // nothing to narrow down and it already runs on a single core. Keep going
+    // instead of failing the pipeline over an option it cannot honour.
+    GST_DEBUG ("Backend does not enumerate cores for device with id = %u, "
+        "core-id=%u not applied", backend_device_id, core_id);
+  } else {
+    QnnDevice_CoreInfo_t *core_info_chosen = nullptr;
+
+    // The backend enumerates the core ids, they are not necessarily a
+    // contiguous range starting at zero, so match on the reported id.
+    for (uint32_t idx = 0; idx < hw_device_info_chosen->v1.numCores; ++idx) {
+      if (hw_device_info_chosen->v1.cores[idx].v1.coreId == core_id) {
+        core_info_chosen = &(hw_device_info_chosen->v1.cores[idx]);
+        GST_INFO ("Core found!, id = %u, type = %s (%u)", core_id,
+            gst_ml_qnn_core_type_to_string (core_info_chosen->v1.coreType),
+            core_info_chosen->v1.coreType);
+        break;
+      }
+    }
+
+    if (nullptr == core_info_chosen) {
+      GString *available = g_string_new (nullptr);
+
+      // List what the backend does offer, a bare failure gives the user no
+      // clue about which ids they could have picked instead.
+      for (uint32_t idx = 0; idx < hw_device_info_chosen->v1.numCores; ++idx) {
+        if (idx > 0)
+          g_string_append (available, ", ");
+
+        g_string_append_printf (available, "%u",
+            hw_device_info_chosen->v1.cores[idx].v1.coreId);
+      }
+
+      GST_ERROR ("Failed to get core with id = %u on device with id = %u, "
+          "available core id(s): %s!", core_id, backend_device_id,
+          available->str);
+
+      g_string_free (available, TRUE);
+
+      return FALSE;
+    }
+
+    // The backend is able to spread the execution over several cores but the
+    // user pinned it to a single one. Inform about the override, this is
+    // purely informational and must not stop the pipeline.
+    if (engine->n_cores > 1)
+      GST_WARNING ("Backend supports multi-core execution, but user has "
+          "explicitly selected core-id=%u. Proceeding with single-core "
+          "execution path.", core_id);
+
+    // Narrow the selected device down to the requested core, which forces the
+    // single core execution path. The core info array stays owned by the
+    // backend, only the device copy below belongs to the engine.
+    engine->hw_device_single_core = g_new0 (QnnDevice_HardwareDeviceInfo_t, 1);
+    *(engine->hw_device_single_core) = *hw_device_info_chosen;
+    engine->hw_device_single_core->v1.numCores = 1;
+    engine->hw_device_single_core->v1.cores = core_info_chosen;
+
+    hw_device_info_chosen = engine->hw_device_single_core;
   }
 
   device_platform_info = g_new0 (QnnDevice_PlatformInfo_t, 1);
@@ -1585,6 +1756,10 @@ gst_ml_qnn_engine_free (GstMLQnnEngine * engine)
     engine->sysinterface.systemDlcFree (engine->dlc_handle);
     engine->dlc_handle = nullptr;
   }
+
+  // Release the narrowed down device copy before the platform info, the core
+  // info it points to is owned by the backend.
+  g_clear_pointer (&(engine->hw_device_single_core), g_free);
 
   if (engine->interface.deviceFreePlatformInfo && engine->device_platform)
     engine->interface.deviceFreePlatformInfo (nullptr, engine->device_platform);
