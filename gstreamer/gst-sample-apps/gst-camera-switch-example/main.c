@@ -10,8 +10,8 @@
  * by changing the alpha property of the qtivcomposer input pads.
  *
  * Output modes:
- *   -d 1 : display only (default)
- *   -d 0 : preview and encode to MP4
+ *   -d 1 : preview only (default)
+ *   -d 0 : encode only, to MP4
  */
 
 #include <glib-unix.h>
@@ -26,8 +26,9 @@
 
 #define GST_APP_SUMMARY \
   "Switch two cameras using qtivcomposer.\n" \
-  "-d 1: display only (default)\n" \
-  "-d 0: preview and encode\n"
+  "-d 1: preview only (default)\n" \
+  "-d 0: encode only\n" \
+  "     output file: $HOME/Downloads/qimsdk_samples/media/mux.mp4\n"
 
 #define DEFAULT_WIDTH 1280
 #define DEFAULT_HEIGHT 720
@@ -46,9 +47,7 @@ typedef struct {
   GstElement *queue1;
   GstElement *composer;
   GstElement *waylandsink;
-  GstElement *tee;
   GstElement *output_capsfilter;
-  GstElement *preview_queue;
   GstElement *record_queue;
   GstElement *encoder;
   GstElement *h264parse;
@@ -191,12 +190,11 @@ create_pipe (GstCameraSwitchCtx *ctx)
   ctx->queue0 = gst_element_factory_make ("queue", "camera_queue_0");
   ctx->queue1 = gst_element_factory_make ("queue", "camera_queue_1");
   ctx->composer = gst_element_factory_make ("qtivcomposer", "qtivcomposer");
-  ctx->waylandsink = gst_element_factory_make ("waylandsink", "waylandsink");
 
-  if (ctx->use_display == 0) {
-    ctx->tee = gst_element_factory_make ("tee", "output_tee");
+  if (ctx->use_display != 0) {
+    ctx->waylandsink = gst_element_factory_make ("waylandsink", "waylandsink");
+  } else {
     ctx->output_capsfilter = create_capsfilter ("output_capsfilter", ctx->output_width, ctx->output_height);
-    ctx->preview_queue = gst_element_factory_make ("queue", "preview_queue");
     ctx->record_queue = gst_element_factory_make ("queue", "record_queue");
     ctx->encoder = gst_element_factory_make ("v4l2h264enc", "v4l2h264enc");
     ctx->h264parse = gst_element_factory_make ("h264parse", "h264parse");
@@ -211,12 +209,11 @@ create_pipe (GstCameraSwitchCtx *ctx)
   elements[element_count++] = ctx->queue0;
   elements[element_count++] = ctx->queue1;
   elements[element_count++] = ctx->composer;
-  elements[element_count++] = ctx->waylandsink;
 
-  if (ctx->use_display == 0) {
-    elements[element_count++] = ctx->tee;
+  if (ctx->use_display != 0) {
+    elements[element_count++] = ctx->waylandsink;
+  } else {
     elements[element_count++] = ctx->output_capsfilter;
-    elements[element_count++] = ctx->preview_queue;
     elements[element_count++] = ctx->record_queue;
     elements[element_count++] = ctx->encoder;
     elements[element_count++] = ctx->h264parse;
@@ -233,12 +230,18 @@ create_pipe (GstCameraSwitchCtx *ctx)
 
   g_object_set (ctx->camsrc0, "camera", ctx->camera0_id, NULL);
   g_object_set (ctx->camsrc1, "camera", ctx->camera1_id, NULL);
-  g_object_set (ctx->waylandsink, "enable-last-sample", FALSE, NULL);
+  if (ctx->use_display != 0) {
+    g_object_set (ctx->waylandsink, "enable-last-sample", FALSE, NULL);
+  }
 
   gst_bin_add_many (GST_BIN (ctx->pipeline),
       ctx->camsrc0, ctx->capsfilter0, ctx->queue0,
       ctx->camsrc1, ctx->capsfilter1, ctx->queue1,
-      ctx->composer, ctx->waylandsink, NULL);
+      ctx->composer, NULL);
+
+  if (ctx->use_display != 0) {
+    gst_bin_add (GST_BIN (ctx->pipeline), ctx->waylandsink);
+  }
 
   if (!gst_element_link_many (ctx->camsrc0, ctx->capsfilter0, ctx->queue0,
           NULL) ||
@@ -287,7 +290,7 @@ create_pipe (GstCameraSwitchCtx *ctx)
         "enable-last-sample", FALSE, NULL);
     g_free (output_path);
 
-    gst_bin_add_many (GST_BIN (ctx->pipeline), ctx->tee, ctx->output_capsfilter, ctx->preview_queue,
+    gst_bin_add_many (GST_BIN (ctx->pipeline), ctx->output_capsfilter,
         ctx->record_queue, ctx->encoder, ctx->h264parse, ctx->mp4mux,
         ctx->filesink, NULL);
 
@@ -295,41 +298,11 @@ create_pipe (GstCameraSwitchCtx *ctx)
     gst_element_set_enum_property (ctx->encoder, "output-io-mode",
         "dmabuf-import");
 
-    if (!gst_element_link_many (ctx->composer, ctx->output_capsfilter, ctx->tee, NULL) ||
-        !gst_element_link (ctx->preview_queue, ctx->waylandsink) ||
-        !gst_element_link_many (ctx->record_queue, ctx->encoder,
-            ctx->h264parse, ctx->mp4mux, ctx->filesink, NULL)) {
-      g_printerr ("Failed to link preview and recording branches.\n");
+    if (!gst_element_link_many (ctx->composer, ctx->output_capsfilter,
+            ctx->record_queue, ctx->encoder, ctx->h264parse, ctx->mp4mux,
+            ctx->filesink, NULL)) {
+      g_printerr ("Failed to link encode branch.\n");
       return FALSE;
-    }
-
-    {
-      GstPad *tee_preview_src;
-      GstPad *tee_record_src;
-      GstPad *preview_sink;
-      GstPad *record_sink;
-
-      tee_preview_src = gst_element_request_pad_simple (ctx->tee, "src_%u");
-      tee_record_src = gst_element_request_pad_simple (ctx->tee, "src_%u");
-      preview_sink = gst_element_get_static_pad (ctx->preview_queue, "sink");
-      record_sink = gst_element_get_static_pad (ctx->record_queue, "sink");
-
-      if (tee_preview_src == NULL || tee_record_src == NULL ||
-          preview_sink == NULL || record_sink == NULL ||
-          gst_pad_link (tee_preview_src, preview_sink) != GST_PAD_LINK_OK ||
-          gst_pad_link (tee_record_src, record_sink) != GST_PAD_LINK_OK) {
-        g_printerr ("Failed to link tee branches.\n");
-        if (tee_preview_src != NULL) gst_object_unref (tee_preview_src);
-        if (tee_record_src != NULL) gst_object_unref (tee_record_src);
-        if (preview_sink != NULL) gst_object_unref (preview_sink);
-        if (record_sink != NULL) gst_object_unref (record_sink);
-        return FALSE;
-      }
-
-      gst_object_unref (tee_preview_src);
-      gst_object_unref (tee_record_src);
-      gst_object_unref (preview_sink);
-      gst_object_unref (record_sink);
     }
   }
 
@@ -353,11 +326,31 @@ switch_camera_cb (gpointer user_data)
 }
 
 static gboolean
+eos_watchdog_cb (gpointer user_data)
+{
+  GstCameraSwitchCtx *ctx = user_data;
+  g_printerr ("Timed out waiting for EOS, forcing shutdown.\n");
+  g_main_loop_quit (ctx->main_loop);
+  return G_SOURCE_REMOVE;
+}
+
+static gboolean
 signal_cb (gpointer user_data)
 {
   GstCameraSwitchCtx *ctx = user_data;
-  if (!ctx->shutting_down) {
-    ctx->shutting_down = TRUE;
+
+  if (ctx->shutting_down) {
+    return G_SOURCE_REMOVE;
+  }
+  ctx->shutting_down = TRUE;
+
+  if (ctx->use_display == 0) {
+    /* Let the EOS drain through mp4mux so it writes the moov atom before
+     * the pipeline is torn down; bus_cb() quits the loop once it arrives. */
+    g_print ("Finalizing recording, sending EOS...\n");
+    gst_element_send_event (ctx->pipeline, gst_event_new_eos ());
+    g_timeout_add_seconds (5, eos_watchdog_cb, ctx);
+  } else {
     g_main_loop_quit (ctx->main_loop);
   }
   return G_SOURCE_REMOVE;
@@ -405,7 +398,8 @@ main (int argc, char *argv[])
   GOptionContext *option_context;
   GOptionEntry options[] = {
     { "display", 'd', 0, G_OPTION_ARG_INT, NULL,
-      "1=display only, 0=preview and encode", "0 or 1" },
+      "1=preview only, 0=encode only (output at "
+      "$HOME/Downloads/qimsdk_samples/media/mux.mp4)", "0 or 1" },
     { "camera0_id", 'm', 0, G_OPTION_ARG_INT, NULL,
       "Camera 0 ID", "ID" },
     { "camera1_id", 's', 0, G_OPTION_ARG_INT, NULL,
@@ -484,18 +478,13 @@ main (int argc, char *argv[])
     g_main_loop_quit (ctx.main_loop);
   } else {
     g_print ("Running in %s mode. Camera 0=%u, camera 1=%u\n",
-        ctx.use_display ? "display" : "preview and encode",
+        ctx.use_display ? "preview" : "encode",
         ctx.camera0_id, ctx.camera1_id);
     g_main_loop_run (ctx.main_loop);
   }
 
   if (ctx.switch_source_id != 0) g_source_remove (ctx.switch_source_id);
   if (ctx.signal_source_id != 0) g_source_remove (ctx.signal_source_id);
-
-  if (ctx.use_display == 0) {
-    gst_element_send_event (ctx.pipeline, gst_event_new_eos ());
-    gst_element_get_state (ctx.pipeline, NULL, NULL, 5 * GST_SECOND);
-  }
 
   gst_element_set_state (ctx.pipeline, GST_STATE_NULL);
   release_request_pad (&ctx, &ctx.composer_sink0);
