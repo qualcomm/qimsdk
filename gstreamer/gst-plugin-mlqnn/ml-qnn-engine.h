@@ -45,6 +45,15 @@ G_BEGIN_DECLS
 #define GST_ML_QNN_ENGINE_OPT_BACKEND_DEVICE_ID "GstMLQNNEngine.backend_device_id"
 
 /**
+ * GST_ML_QNN_ENGINE_DEFAULT_CORE_ID:
+ *
+ * Reserved core id which leaves the core selection to the backend, meaning
+ * every core of the selected device stays enabled. Matches the QNN SDK
+ * QNN_DEVICE_DEFAULT_CORE_ID reserved value.
+ */
+#define GST_ML_QNN_ENGINE_DEFAULT_CORE_ID 0xFFFFFFFFu
+
+/**
  * GST_ML_QNN_ENGINE_OPT_OUTPUTS:
  *
  * #G_TYPE_POINTER, list of output configurations
@@ -65,6 +74,15 @@ G_BEGIN_DECLS
  * high-power-saver (4), low-balanced (5), balanced (6), high-performance (7),
  * sustained-high-performance (8), burst (9). Leaving "perf-mode" unset
  * leaves the HTP DCVS settings untouched.
+ *
+ * Also supports a "core-id" field holding the id of the core, within the
+ * device selected by %GST_ML_QNN_ENGINE_OPT_BACKEND_DEVICE_ID, on which to
+ * run the inference. When set the device is narrowed down to that single
+ * core, which forces the single core execution path. The core ids are the
+ * ones enumerated by the backend for the selected device, they are not
+ * assumed to be a contiguous range starting at zero. Backends which do not
+ * enumerate cores ignore the field. Leaving "core-id" unset keeps every core
+ * of the device enabled.
  * Default: NULL
  */
 #define GST_ML_QNN_ENGINE_OPT_BACKEND_OPTIONS \

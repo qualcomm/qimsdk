@@ -146,6 +146,17 @@ gst_ml_qnn_match_type (GstCaps * caps, const GstCaps * reference)
   gst_structure_set_value (structure, "type", ftype);
 }
 
+// Highest selectable backend device id. On targets where no CDSP node is
+// exposed the probe above finds nothing, so keep the id range at a single
+// entry instead of underflowing to G_MAXUINT.
+static guint32
+gst_ml_qnn_get_max_backend_device_id ()
+{
+  guint32 num_cdsp_backends = gst_ml_qnn_get_num_cdsp_backends ();
+
+  return (num_cdsp_backends > 0) ? (num_cdsp_backends - 1) : 0;
+}
+
 static GstCaps *
 gst_ml_qnn_transform_caps (GstBaseTransform * base, GstPadDirection direction,
     GstCaps * caps, GstCaps * filter)
@@ -468,8 +479,10 @@ gst_ml_qnn_change_state (GstElement * element, GstStateChange transition)
     {
       GstStructure *settings = NULL;
 
-      if (mlqnn->engine)
+      if (mlqnn->engine) {
         gst_ml_qnn_engine_free (mlqnn->engine);
+        mlqnn->engine = NULL;
+      }
 
       settings = gst_structure_new ("ml-engine-settings",
           GST_ML_QNN_ENGINE_OPT_BACKEND, G_TYPE_STRING, mlqnn->backend,
@@ -732,7 +745,7 @@ gst_ml_qnn_class_init (GstMLQnnClass * klass)
           G_PARAM_CONSTRUCT | G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS));
   g_object_class_install_property (gobject_class, PROP_BACKEND_DEVICE_ID,
       g_param_spec_uint ("backend-device-id", "Backend Device ID",
-          "Backend Device ID", 0, (gst_ml_qnn_get_num_cdsp_backends() - 1),
+          "Backend Device ID", 0, gst_ml_qnn_get_max_backend_device_id (),
           PROP_BACKEND_DEVICE_ID_DEFAULT,
           G_PARAM_CONSTRUCT | G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS));
   g_object_class_install_property (gobject_class, PROP_TENSORS,
@@ -744,7 +757,14 @@ gst_ml_qnn_class_init (GstMLQnnClass * klass)
   g_object_class_install_property (gobject_class, PROP_BACKEND_OPTIONS,
       g_param_spec_boxed ("backend-options", "Backend Options",
           "Backend specific options, e.g. \"htp,perf-mode=burst\" or "
-          "\"htp,perf-mode=6\" to set the HTP DCVS performance mode.",
+          "\"htp,perf-mode=6\" to set the HTP DCVS performance mode. The "
+          "\"core-id\" field, e.g. \"htp,core-id=1\", selects the core within "
+          "the device chosen by backend-device-id on which to run the "
+          "inference. The core ids are the ones enumerated by the backend for "
+          "that device. Leaving it unset keeps every core of the device "
+          "enabled, which lets backends capable of multi-core execution use "
+          "that path, while setting it forces the single-core execution "
+          "path.",
           GST_TYPE_STRUCTURE,
           G_PARAM_CONSTRUCT | G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS));
   gst_element_class_set_static_metadata (GST_ELEMENT_CLASS (klass),
@@ -778,6 +798,7 @@ gst_ml_qnn_init (GstMLQnn * mlqnn)
   mlqnn->backend = NULL;
   mlqnn->syslib = NULL;
   mlqnn->outputs = NULL;
+  mlqnn->backend_device_id = PROP_BACKEND_DEVICE_ID_DEFAULT;
   mlqnn->backend_options = PROP_BACKEND_OPTIONS_DEFAULT;
 
   g_strlcpy (mlqnn->hw_util, "N/A", sizeof (mlqnn->hw_util));
