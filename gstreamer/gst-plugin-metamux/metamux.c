@@ -9,6 +9,7 @@
 
 #include "metamux.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -414,12 +415,12 @@ gst_metamux_process_detection_metadata (GstMetaMux * muxer, GstBuffer * buffer,
     }
 
     // Calculate the bottom-right coordinates and clamp the values.
-    lx = CLAMP (x + width, 0, GST_VIDEO_INFO_WIDTH (muxer->vinfo));
-    ly = CLAMP (y + height, 0, GST_VIDEO_INFO_HEIGHT (muxer->vinfo));
+    lx = round (CLAMP (x + width, 0, GST_VIDEO_INFO_WIDTH (muxer->vinfo)));
+    ly = round (CLAMP (y + height, 0, GST_VIDEO_INFO_HEIGHT (muxer->vinfo)));
 
     // Now clamp the top-left coordinates to within the frame dimensions.
-    x = CLAMP (x, 0, GST_VIDEO_INFO_WIDTH (muxer->vinfo));
-    y = CLAMP (y, 0, GST_VIDEO_INFO_HEIGHT (muxer->vinfo));
+    x = round (CLAMP (x, 0, GST_VIDEO_INFO_WIDTH (muxer->vinfo)));
+    y = round (CLAMP (y, 0, GST_VIDEO_INFO_HEIGHT (muxer->vinfo)));
 
     width = lx - x;
     height = ly - y;

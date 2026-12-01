@@ -56,6 +56,7 @@ target_link_libraries(${GST_QTI_METAMUX} PRIVATE
   ${GST_QCOM_UTILS_LIBRARIES}
   ${GST_QCOM_VIDEO_LIBRARIES}
   ${GST_QCOM_ML_LIBRARIES}
+  m
 )
 
 install(
