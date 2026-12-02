@@ -68,6 +68,9 @@ struct _GstStreamInf
   gint        width;
   gint        height;
   gboolean    dummy;
+  GMutex      eos_lock;
+  GCond       eos_cond;
+  gboolean    eos_reached;
 };
 
 struct GstActivateDeactivateAppContext : GstAppContext {
@@ -183,7 +186,9 @@ static gboolean
 wait_for_eos (GstActivateDeactivateAppContext * appctx)
 {
   g_mutex_lock (&appctx->lock);
-  gint64 wait_time = g_get_monotonic_time () + G_GINT64_CONSTANT (2000000);
+  // mp4mux (faststart) writes the complete file on EOS, which can take more
+  // than a few seconds for long recordings
+  gint64 wait_time = g_get_monotonic_time () + 10 * G_TIME_SPAN_SECOND;
   gboolean timeout = g_cond_wait_until (&appctx->eos_signal,
       &appctx->lock, wait_time);
   if (!timeout) {
@@ -351,6 +356,85 @@ cleanup:
   return FALSE;
 }
 
+/*
+ * Pad probe on the filesink sink pad of an encoder stream.
+ * When EOS arrives here, all data before it has been written by the filesink,
+ * including the moov and mdat that mp4mux (faststart) writes on EOS, so the
+ * MP4 file is complete.
+ */
+static GstPadProbeReturn
+branch_eos_probe (GstPad * pad, GstPadProbeInfo * info, gpointer user_data)
+{
+  GstStreamInf *stream = (GstStreamInf *) user_data;
+
+  if (GST_EVENT_TYPE (GST_PAD_PROBE_INFO_EVENT (info)) != GST_EVENT_EOS)
+    return GST_PAD_PROBE_OK;
+
+  g_mutex_lock (&stream->eos_lock);
+  stream->eos_reached = TRUE;
+  g_cond_signal (&stream->eos_cond);
+  g_mutex_unlock (&stream->eos_lock);
+
+  // This EOS is only for this stream. Drop it so the filesink does not post
+  // an EOS message on the pipeline bus while the other streams keep running.
+  return GST_PAD_PROBE_DROP;
+}
+
+/*
+ * Send EOS through an unlinked encoder stream
+ * (capsfilter -> encoder -> h264parse -> queue -> mp4mux -> filesink)
+ * and wait until it has reached the filesink or timeout_sec has expired.
+ * The stream elements must still be in PLAYING state.
+ */
+static gboolean
+drain_encoder_stream (GstStreamInf * stream, gint timeout_sec)
+{
+  GstPad *in_pad = gst_element_get_static_pad (stream->capsfilter, "sink");
+  GstPad *sink_pad = gst_element_get_static_pad (stream->filesink, "sink");
+  gint64 end_time = 0;
+  gulong probe_id = 0;
+  gboolean done = FALSE;
+
+  if (in_pad == NULL || sink_pad == NULL) {
+    g_printerr ("ERROR: Failed to get encoder stream pads!\n");
+    if (in_pad != NULL)
+      gst_object_unref (in_pad);
+    if (sink_pad != NULL)
+      gst_object_unref (sink_pad);
+    return FALSE;
+  }
+
+  g_mutex_lock (&stream->eos_lock);
+  stream->eos_reached = FALSE;
+  g_mutex_unlock (&stream->eos_lock);
+
+  // Install the probe before sending EOS so it cannot be missed
+  probe_id = gst_pad_add_probe (sink_pad, GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM,
+      branch_eos_probe, stream, NULL);
+
+  gst_pad_send_event (in_pad, gst_event_new_eos ());
+
+  end_time = g_get_monotonic_time () + timeout_sec * G_TIME_SPAN_SECOND;
+  g_mutex_lock (&stream->eos_lock);
+  while (!stream->eos_reached) {
+    if (!g_cond_wait_until (&stream->eos_cond, &stream->eos_lock, end_time))
+      break;
+  }
+  done = stream->eos_reached;
+  g_mutex_unlock (&stream->eos_lock);
+
+  gst_pad_remove_probe (sink_pad, probe_id);
+  gst_object_unref (in_pad);
+  gst_object_unref (sink_pad);
+
+  if (!done)
+    g_printerr ("WARNING: EOS did not reach %s within %d seconds, the output "
+        "file may be incomplete!\n", GST_ELEMENT_NAME (stream->filesink),
+        timeout_sec);
+
+  return done;
+}
+
 static void
 release_encoder_stream (GstActivateDeactivateAppContext * appctx, GstStreamInf * stream)
 {
@@ -365,8 +449,9 @@ release_encoder_stream (GstActivateDeactivateAppContext * appctx, GstStreamInf *
   gst_element_unlink_many (qticamsrc, stream->capsfilter, NULL);
 
   gst_element_get_state (appctx->pipeline, &state, NULL, GST_CLOCK_TIME_NONE);
+  // Let the output file be finalized before the elements are set to NULL
   if (state == GST_STATE_PLAYING)
-    gst_element_send_event (stream->encoder, gst_event_new_eos ());
+    drain_encoder_stream (stream, 5);
 
   // Set NULL state to the unlinked elemets
   gst_element_set_state (stream->capsfilter, GST_STATE_NULL);
@@ -653,6 +738,10 @@ create_stream (GstActivateDeactivateAppContext * appctx, gboolean dummy,
   gboolean ret = FALSE;
   GstStreamInf *stream = g_new0 (GstStreamInf, 1);
 
+  g_mutex_init (&stream->eos_lock);
+  g_cond_init (&stream->eos_cond);
+  stream->eos_reached = FALSE;
+
   // Get qticamsrc instance
   GstElement *qticamsrc =
       gst_bin_get_by_name (GST_BIN (appctx->pipeline), "qmmf");
@@ -715,6 +804,8 @@ cleanup:
 
   gst_object_unref (qticamsrc);
   gst_caps_unref (stream->qmmf_caps);
+  g_mutex_clear (&stream->eos_lock);
+  g_cond_clear (&stream->eos_cond);
   g_free (stream);
 
   return NULL;
@@ -744,6 +835,8 @@ release_stream (GstActivateDeactivateAppContext * appctx, GstStreamInf * stream)
   appctx->streams_list =
       g_list_remove (appctx->streams_list, stream);
 
+  g_mutex_clear (&stream->eos_lock);
+  g_cond_clear (&stream->eos_cond);
   g_free (stream);
 
   g_print ("\n\n");
