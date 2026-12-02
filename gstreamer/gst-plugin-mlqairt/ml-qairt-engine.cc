@@ -21,7 +21,6 @@
 #include <QairtApi.hpp>
 #include <QairtBackend.hpp>
 #include <QairtContext.hpp>
-#include <QairtDevice.hpp>
 #include <QairtGraph.hpp>
 #include <QairtInfo.hpp>
 #include <QairtTensor.hpp>
@@ -44,7 +43,6 @@ struct _GstMLQairtEngine
   std::shared_ptr<qairt::Api>       api;
   std::shared_ptr<qairt::SystemApi> sysapi;
   std::shared_ptr<qairt::Backend>   backend;
-  std::shared_ptr<qairt::Device>    device;
   std::shared_ptr<qairt::Context>   context;
 
   // The single graph being executed (graph 0).
@@ -287,43 +285,6 @@ gst_ml_qairt_get_htp_backend_library (void)
 }
 
 static gboolean
-gst_ml_qairt_backend_options_get_log_level (const GstStructure * options,
-    qairt::LogLevel &log_level)
-{
-  const GValue *value = NULL;
-  const gchar *name = NULL;
-
-  log_level = qairt::LogLevel::Warn;
-
-  if (options == NULL || !gst_structure_has_field (options, "log-level"))
-    return TRUE;
-
-  value = gst_structure_get_value (options, "log-level");
-  if (!G_VALUE_HOLDS_STRING (value)) {
-    GST_ERROR ("QAIRT log-level must be a string name!");
-    return FALSE;
-  }
-
-  name = g_value_get_string (value);
-  if (g_strcmp0 (name, "error") == 0) {
-    log_level = qairt::LogLevel::Error;
-  } else if (g_strcmp0 (name, "warn") == 0) {
-    log_level = qairt::LogLevel::Warn;
-  } else if (g_strcmp0 (name, "info") == 0) {
-    log_level = qairt::LogLevel::Info;
-  } else if (g_strcmp0 (name, "verbose") == 0) {
-    log_level = qairt::LogLevel::Verbose;
-  } else if (g_strcmp0 (name, "debug") == 0) {
-    log_level = qairt::LogLevel::Debug;
-  } else {
-    GST_ERROR ("Unknown QAIRT log-level name '%s'!", name);
-    return FALSE;
-  }
-
-  return TRUE;
-}
-
-static gboolean
 gst_ml_info_populate_tensor (GstMLInfo * info, guint idx, GstMLType type,
     guint rank, const uint32_t * dimensions)
 {
@@ -513,7 +474,7 @@ gst_ml_qairt_make_tensor (GstMLQairtEngine * engine,
 
 static gboolean
 gst_ml_qairt_engine_load_backend (GstMLQairtEngine * engine,
-    GstMLQairtBackend backend, qairt::LogLevel log_level)
+    GstMLQairtBackend backend)
 {
   const gchar *libname = NULL;
 
@@ -536,94 +497,13 @@ gst_ml_qairt_engine_load_backend (GstMLQairtEngine * engine,
         gst_ml_qairt_load_library<qairt::SystemApi> ("libQairtSystem.so");
 
     qairt::Log log = engine->api->make<qairt::Log> (gst_ml_qairt_log_callback,
-        static_cast<QairtLog_Level_t> (log_level));
+        static_cast<QairtLog_Level_t> (qairt::LogLevel::Warn));
 
     engine->backend = engine->api->makeShared<qairt::Backend> (log);
   } catch (const std::exception &e) {
     GST_ERROR ("Failed to load backend: %s", e.what ());
     return FALSE;
   }
-
-  return TRUE;
-}
-
-static gboolean
-gst_ml_qairt_engine_create_device (GstMLQairtEngine * engine,
-    GstStructure * options, qairt::LogLevel log_level)
-{
-  const GValue *value = NULL;
-  guint device_id = 0;
-  guint core_id = 0;
-  gint numeric = 0;
-
-  if (options == NULL)
-    return TRUE;
-
-  if (!gst_structure_has_name (options, "htp"))
-    return TRUE;
-
-  value = gst_structure_get_value (options, "device-id");
-  if (value != NULL && G_VALUE_HOLDS_UINT (value)) {
-    device_id = g_value_get_uint (value);
-  } else if (value != NULL && G_VALUE_HOLDS_INT (value)) {
-    numeric = g_value_get_int (value);
-    if (numeric < 0) {
-      GST_ERROR ("device-id in backend-options must be non-negative!");
-      return FALSE;
-    }
-    device_id = static_cast<guint> (numeric);
-  } else if (value != NULL) {
-    GST_ERROR ("device-id in backend-options must be an integer value!");
-    return FALSE;
-  }
-
-  value = gst_structure_get_value (options, "core-id");
-  if (value != NULL && G_VALUE_HOLDS_UINT (value)) {
-    core_id = g_value_get_uint (value);
-  } else if (value != NULL && G_VALUE_HOLDS_INT (value)) {
-    numeric = g_value_get_int (value);
-    if (numeric < 0) {
-      GST_ERROR ("core-id in backend-options must be non-negative!");
-      return FALSE;
-    }
-    core_id = static_cast<guint> (numeric);
-  } else if (value != NULL) {
-    GST_ERROR ("core-id in backend-options must be an integer value!");
-    return FALSE;
-  }
-
-  try {
-    qairt::Log log = engine->api->make<qairt::Log> (gst_ml_qairt_log_callback,
-        static_cast<QairtLog_Level_t> (log_level));
-
-    qairt::DeviceConfiguration config =
-        engine->api->make<qairt::DeviceConfiguration> ();
-    qairt::DevicePlatformInfo platform_info =
-        engine->api->make<qairt::DevicePlatformInfo> ();
-    qairt::DeviceHardwareDeviceInfo hw_device =
-        engine->api->make<qairt::DeviceHardwareDeviceInfo> ();
-    std::vector<qairt::DeviceHardwareDeviceInfo> hw_devices;
-
-    hw_device.setDeviceId (device_id);
-
-    qairt::DeviceHardwareCoreInfo hw_core =
-        engine->api->make<qairt::DeviceHardwareCoreInfo> ();
-
-    hw_core.setCoreId (core_id);
-    hw_device.addCore (hw_core);
-
-    hw_devices.push_back (std::move (hw_device));
-    platform_info.setHwDevices (std::move (hw_devices));
-    config.setPlatformInfo (platform_info);
-
-    engine->device = engine->api->makeShared<qairt::Device> (log, config);
-  } catch (const std::exception &e) {
-    GST_ERROR ("Failed to create device: %s", e.what ());
-    return FALSE;
-  }
-
-  GST_INFO ("Created device with id %u and core id %u",
-      device_id, core_id);
 
   return TRUE;
 }
@@ -784,16 +664,12 @@ gst_ml_qairt_engine_setup_dlc_graphs (GstMLQairtEngine * engine,
       config.setPriority (gst_ml_translate_priority (settings->priority));
 
       engine->context = std::make_shared<qairt::Context> (
-          engine->device ?
-          engine->backend->createContext (*engine->device, config) :
           engine->backend->createContext (config));
     } catch (const std::exception &e) {
       GST_WARNING ("Context creation with priority config failed (%s); "
           "retrying with default configuration", e.what ());
 
       engine->context = std::make_shared<qairt::Context> (
-          engine->device ?
-          engine->backend->createContext (*engine->device, std::nullopt) :
           engine->backend->createContext ());
     }
 
@@ -853,11 +729,7 @@ gst_ml_qairt_engine_setup_binary_graphs (GstMLQairtEngine * engine,
         reinterpret_cast<void *> (contents), static_cast<uint64_t> (length));
 
     engine->context = std::make_shared<qairt::Context> (
-        engine->device ?
-        engine->backend->createContextFromBinary (
-            *engine->device, std::nullopt, binary) :
-        engine->backend->createContextFromBinary (
-            std::nullopt, std::nullopt, binary));
+        engine->backend->createContextFromBinary (std::nullopt, std::nullopt, binary));
 
     if (bininfo.getGraphs ().size () != 1)
       throw std::runtime_error ("Model contains 0 or more then 1 graphs!");
@@ -892,7 +764,6 @@ GstMLQairtEngine *
 gst_ml_qairt_engine_new (GstMLQairtSettings * settings)
 {
   GstMLQairtEngine *engine = NULL;
-  qairt::LogLevel log_level = qairt::LogLevel::Warn;
 
   g_return_val_if_fail (settings != NULL, NULL);
 
@@ -904,27 +775,13 @@ gst_ml_qairt_engine_new (GstMLQairtSettings * settings)
     return NULL;
   }
 
-  if (!gst_ml_qairt_backend_options_get_log_level (settings->options,
-          log_level))
-    return NULL;
-
-  if (settings->options != NULL &&
-      gst_structure_has_name (settings->options, "htp") &&
-      settings->backend != GST_ML_QAIRT_BACKEND_HTP) {
-    GST_ERROR ("HTP backend-options can only be used with backend=htp!");
-    return NULL;
-  }
-
   engine = new GstMLQairtEngine;
   g_return_val_if_fail (engine != NULL, NULL);
 
   engine->ininfo = gst_ml_info_new ();
   engine->outinfo = gst_ml_info_new ();
 
-  if (!gst_ml_qairt_engine_load_backend (engine, settings->backend, log_level))
-    goto cleanup;
-
-  if (!gst_ml_qairt_engine_create_device (engine, settings->options, log_level))
+  if (!gst_ml_qairt_engine_load_backend (engine, settings->backend))
     goto cleanup;
 
   if (!gst_ml_qairt_engine_setup_model (engine, settings))

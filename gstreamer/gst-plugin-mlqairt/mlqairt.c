@@ -23,7 +23,6 @@ G_DEFINE_TYPE (GstMLQairt, gst_ml_qairt, GST_TYPE_BASE_TRANSFORM);
 #define DEFAULT_PROP_BACKEND         GST_ML_QAIRT_BACKEND_CPU
 #define DEFAULT_PROP_EXEC_PRIORITY   GST_ML_QAIRT_EXEC_PRIORITY_NORMAL
 #define DEFAULT_PROP_OUTPUTS         NULL
-#define DEFAULT_PROP_BACKEND_OPTIONS NULL
 
 #define DEFAULT_PROP_MIN_BUFFERS 2
 #define DEFAULT_PROP_MAX_BUFFERS 10
@@ -40,7 +39,6 @@ enum
   PROP_BACKEND,
   PROP_EXEC_PRIORITY,
   PROP_TENSORS,
-  PROP_BACKEND_OPTIONS,
 };
 
 static GstStaticCaps gst_ml_qairt_static_caps = GST_ML_QAIRT_CAPS;
@@ -563,10 +561,6 @@ gst_ml_qairt_set_property (GObject * object, guint prop_id,
     case PROP_EXEC_PRIORITY:
       qairt->settings.priority = g_value_get_enum (value);
       break;
-    case PROP_BACKEND_OPTIONS:
-      g_clear_pointer (&qairt->settings.options, gst_structure_free);
-      qairt->settings.options = GST_STRUCTURE_CAST (g_value_dup_boxed (value));
-      break;
     case PROP_TENSORS:
     {
       const gchar *name = NULL;
@@ -603,10 +597,6 @@ gst_ml_qairt_get_property (GObject * object, guint prop_id, GValue * value,
       break;
     case PROP_EXEC_PRIORITY:
       g_value_set_enum (value, qairt->settings.priority);
-      break;
-    case PROP_BACKEND_OPTIONS:
-      if (qairt->settings.options != NULL)
-        g_value_set_boxed (value, qairt->settings.options);
       break;
     case PROP_TENSORS:
     {
@@ -648,7 +638,6 @@ gst_ml_qairt_finalize (GObject * object)
 
   g_free (qairt->settings.modelfile);
   g_list_free_full (qairt->settings.outputs, (GDestroyNotify) g_free);
-  g_clear_pointer (&qairt->settings.options, gst_structure_free);
 
   G_OBJECT_CLASS (parent_class)->finalize (G_OBJECT (qairt));
 }
@@ -689,14 +678,6 @@ gst_ml_qairt_class_init (GstMLQairtClass * klass)
               "Name of the output tensor.", NULL,
               G_PARAM_WRITABLE | G_PARAM_STATIC_STRINGS),
           G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS));
-  g_object_class_install_property (gobject, PROP_BACKEND_OPTIONS,
-      g_param_spec_boxed ("backend-options", "Backend Options",
-          "Backend specific options, e.g. \"htp,device-id=0\" to select the "
-          "execution device or \"htp,device-id=0,core-id=1\" to select the "
-          "execution device and core. Use \"htp,log-level=info\" to set QAIRT "
-          "backend log verbosity.",
-          GST_TYPE_STRUCTURE,
-          G_PARAM_CONSTRUCT | G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS));
 
   gst_element_class_set_static_metadata (element,
       "QAIRT Machine Learning (Alpha quality)", "Filter/Effect/Converter",
@@ -733,7 +714,6 @@ gst_ml_qairt_init (GstMLQairt * qairt)
   qairt->settings.backend = DEFAULT_PROP_BACKEND;
   qairt->settings.priority = DEFAULT_PROP_EXEC_PRIORITY;
   qairt->settings.outputs = DEFAULT_PROP_OUTPUTS;
-  qairt->settings.options = DEFAULT_PROP_BACKEND_OPTIONS;
 
   g_strlcpy (qairt->hw_util, "N/A", sizeof (qairt->hw_util));
 
