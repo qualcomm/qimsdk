@@ -53,6 +53,7 @@ G_DEFINE_TYPE (GstMLOnnx, gst_ml_onnx, GST_TYPE_BASE_TRANSFORM);
 #define DEFAULT_PROP_OPTIMIZATION_LEVEL       GST_ML_ONNX_OPTIMIZATION_LEVEL_ENABLE_EXTENDED
 #define DEFAULT_PROP_QNN_BACKEND_PATH         NULL
 #define DEFAULT_PROP_BACKEND_OPTIONS          NULL
+#define DEFAULT_PROP_QNN_HTP_PERFORMANCE_MODE GST_ML_ONNX_HTP_PERFORMANCE_MODE_DEFAULT
 #define DEFAULT_PROP_THREADS                  1
 #define DEFAULT_PROP_MIN_BUFFERS              2
 #define DEFAULT_PROP_MAX_BUFFERS              10
@@ -67,6 +68,7 @@ enum
   PROP_EXECUTION_PROVIDER,
   PROP_QNN_BACKEND_PATH,
   PROP_BACKEND_OPTIONS,
+  PROP_QNN_HTP_PERFORMANCE_MODE,
   PROP_OPTIMIZATION_LEVEL,
   PROP_THREADS,
 };
@@ -508,6 +510,9 @@ gst_ml_onnx_change_state (GstElement * element, GstStateChange transition)
           onnx->backend_path,
           GST_ML_ONNX_ENGINE_OPT_BACKEND_OPTIONS, GST_TYPE_STRUCTURE,
           onnx->backend_options,
+          GST_ML_ONNX_ENGINE_OPT_QNN_HTP_PERFORMANCE_MODE,
+          GST_TYPE_ML_ONNX_HTP_PERFORMANCE_MODE,
+          onnx->htp_performance_mode,
           GST_ML_ONNX_ENGINE_OPT_OPTIMIZATION_LEVEL,
           GST_TYPE_ML_ONNX_OPTIMIZATION_LEVEL,
           onnx->optimization_level,
@@ -620,6 +625,13 @@ gst_ml_onnx_set_property (GObject * object, guint prop_id,
       g_clear_pointer (&onnx->backend_options, gst_structure_free);
       onnx->backend_options = GST_STRUCTURE_CAST (g_value_dup_boxed (value));
       break;
+    case PROP_QNN_HTP_PERFORMANCE_MODE:
+      GST_WARNING_OBJECT (onnx, "Property 'htp-performance-mode' is deprecated "
+          "and will be removed in a future release, use 'backend-options' "
+          "(e.g. \"htp,perf-mode=burst\") instead.");
+      onnx->htp_performance_mode =
+          (GstMLOnnxHtpPerformanceMode) g_value_get_enum (value);
+      break;
     case PROP_OPTIMIZATION_LEVEL:
       onnx->optimization_level = (GstMLOnnxOptimizationLevel) g_value_get_enum (value);
       break;
@@ -651,6 +663,9 @@ gst_ml_onnx_get_property (GObject * object, guint prop_id, GValue * value,
     case PROP_BACKEND_OPTIONS:
       if (onnx->backend_options)
         g_value_set_boxed (value, onnx->backend_options);
+      break;
+    case PROP_QNN_HTP_PERFORMANCE_MODE:
+      g_value_set_enum (value, onnx->htp_performance_mode);
       break;
     case PROP_OPTIMIZATION_LEVEL:
       g_value_set_enum (value, onnx->optimization_level);
@@ -724,6 +739,15 @@ gst_ml_onnx_class_init (GstMLOnnxClass * klass)
           "\"htp,perf-mode=6\" to set the QNN HTP performance mode.",
           GST_TYPE_STRUCTURE,
           G_PARAM_CONSTRUCT | G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS));
+  g_object_class_install_property (gobject, PROP_QNN_HTP_PERFORMANCE_MODE,
+      g_param_spec_enum ("htp-performance-mode", "HTP Performance Mode",
+          "(Deprecated, will be removed in a future release: use "
+          "'backend-options' instead) QNN HTP performance mode. Applicable "
+          "only when execution-provider is 'qnn'. Ignored if "
+          "'backend-options' sets an HTP perf-mode.",
+          GST_TYPE_ML_ONNX_HTP_PERFORMANCE_MODE,
+          DEFAULT_PROP_QNN_HTP_PERFORMANCE_MODE,
+          G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS | G_PARAM_DEPRECATED));
   g_object_class_install_property (gobject, PROP_OPTIMIZATION_LEVEL,
       g_param_spec_enum ("optimization-level", "Optimization Level",
           "ONNX Runtime graph optimization level",
@@ -771,6 +795,7 @@ gst_ml_onnx_init (GstMLOnnx * onnx)
   onnx->execution_provider = DEFAULT_PROP_EXECUTION_PROVIDER;
   onnx->backend_path = DEFAULT_PROP_QNN_BACKEND_PATH;
   onnx->backend_options = DEFAULT_PROP_BACKEND_OPTIONS;
+  onnx->htp_performance_mode = DEFAULT_PROP_QNN_HTP_PERFORMANCE_MODE;
   onnx->optimization_level = DEFAULT_PROP_OPTIMIZATION_LEVEL;
   onnx->n_threads = DEFAULT_PROP_THREADS;
 
