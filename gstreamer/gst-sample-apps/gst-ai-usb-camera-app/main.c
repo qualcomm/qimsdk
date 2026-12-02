@@ -1037,11 +1037,15 @@ create_pipe (GstCameraAppContext * appctx, GstAppOptions * options)
   GstStructure *delegate_options = NULL;
   GstPad *vcomposer_sink[2];
   gboolean ret = FALSE;
-  gchar element_name[128], settings[128];
+  gboolean is_v66 = FALSE;
+  gchar element_name[128], settings[128], delegate_backend[128];
+  gchar *delegate_str = NULL;
   GValue tensors = G_VALUE_INIT;
   GValue value = G_VALUE_INIT;
   gint module_id;
   gint pos_vals[2], dim_vals[2];
+
+  is_v66 = is_v66_arch ();
 
   for (gint i = 0; i < QUEUE_COUNT; i++) {
     queue[i] = NULL;
@@ -1305,10 +1309,16 @@ create_pipe (GstCameraAppContext * appctx, GstAppOptions * options)
       g_object_set (G_OBJECT (qtimlelement), "model", options->model_path,
           "delegate", tflite_delegate, NULL);
     } else if (options->use_dsp) {
-      g_print ("Using DSP delegate with TFLITE\n");
-      delegate_options =
-          gst_structure_from_string ("QNNExternalDelegate,backend_type=htp",
-          NULL);
+      if (is_v66) {
+        snprintf (delegate_backend, sizeof (delegate_backend), "dsp");
+      } else {
+        snprintf (delegate_backend, sizeof (delegate_backend), "htp");
+      }
+      g_print ("Using DSP delegate with TFLITE, backend: %s\n",
+          delegate_backend);
+      delegate_str = g_strdup_printf (
+          "QNNExternalDelegate,backend_type=%s;", delegate_backend);
+      delegate_options = gst_structure_from_string (delegate_str, NULL);
       g_object_set (G_OBJECT (qtimlelement), "model", options->model_path,
           "delegate", GST_ML_TFLITE_DELEGATE_EXTERNAL, NULL);
       g_object_set (G_OBJECT (qtimlelement), "external_delegate_path",
@@ -1316,6 +1326,7 @@ create_pipe (GstCameraAppContext * appctx, GstAppOptions * options)
       g_object_set (G_OBJECT (qtimlelement), "external_delegate_options",
           delegate_options, NULL);
       gst_structure_free (delegate_options);
+      g_free (delegate_str);
     } else {
       g_printerr ("Invalid Runtime Selected\n");
       goto error_clean_elements;
