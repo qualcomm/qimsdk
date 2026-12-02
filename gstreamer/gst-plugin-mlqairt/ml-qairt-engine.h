@@ -62,9 +62,6 @@ typedef struct _GstMLQairtSettings GstMLQairtSettings;
  * @outputs: Optional %NULL terminated list of output tensor names used to
  *     reorder downstream outputs. When set, the list must contain all model
  *     outputs.
- * @options: Backend-specific options. Currently supports "device-id",
- *     "core-id", and "log-level" fields to select the device, core, and QAIRT
- *     backend log verbosity.
  *
  * Configuration passed to gst_ml_qairt_engine_new().
  */
@@ -73,7 +70,6 @@ struct _GstMLQairtSettings {
   GstMLQairtBackend       backend;
   GstMLQairtExecPriority  priority;
   GList                   *outputs;
-  GstStructure            *options;
 };
 
 GST_API GstMLQairtEngine *
