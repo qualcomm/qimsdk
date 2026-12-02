@@ -33,7 +33,7 @@ option(ENABLE_GST_QAIRT_PLUGINS "Enable QAIRT Plugins" ${ENABLE_GST_IMSDK_PLUGIN
 option(ENABLE_GST_VIDEOPROC_PLUGINS "Enable Video processing plugins" ${ENABLE_GST_IMSDK_PLUGINS})
 option(ENABLE_GST_SOFTWARE_PLUGINS "Enable Software plugins" ${ENABLE_GST_IMSDK_PLUGINS})
 option(ENABLE_GST_PLUGIN_SMARTVENCBIN "Enable gst-plugin-smartvencbin" ${ENABLE_GST_IMSDK_PLUGINS})
-option(ENABLE_GST_PLUGIN_IMGSTITCH "Enable gst-plugin-imgstitch" ${ENABLE_GST_IMSDK_PLUGINS}) # requires proprietary image_stitching library
+option(ENABLE_GST_PLUGIN_IMGSTITCH "Enable gst-plugin-imgstitch" OFF) # requires proprietary image_stitching library
 
 # Camera plugins
 option(ENABLE_GST_PLUGIN_CAMIMGREPROC "Enable gst-plugin-camimgreproc" ${ENABLE_GST_CAMERA_PLUGINS})
