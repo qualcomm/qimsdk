@@ -46,6 +46,7 @@ struct _GstMLOnnx {
   GstMLOnnxExecutionProvider  execution_provider;
   gchar                       *backend_path;
   GstStructure                *backend_options;
+  GstMLOnnxHtpPerformanceMode htp_performance_mode;
   GstMLOnnxOptimizationLevel  optimization_level;
   guint                       n_threads;
 };
