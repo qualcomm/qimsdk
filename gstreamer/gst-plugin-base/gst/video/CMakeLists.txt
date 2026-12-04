@@ -74,7 +74,7 @@ target_link_libraries(${TARGET_NAME} PRIVATE
   gstqtiallocatorsbase
   gstqtigfxbase
   gstqtiutilsbase
-  $<$<BOOL:${OPEN_CV_FOUND}>:${OPEN_CV_LIBRARIES}>
+  "$<$<BOOL:${OPEN_CV_FOUND}>:${OPEN_CV_LINK_LIBRARIES}>"
 )
 
 install(
