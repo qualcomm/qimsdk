@@ -173,7 +173,7 @@ gst_ml_demux_sink_setcaps (GstMLDemux * demux, GstPad * pad, GstCaps * caps)
     srccaps = gst_pad_get_allowed_caps (GST_PAD (srcpad));
     GST_DEBUG_OBJECT (pad, "Source caps %" GST_PTR_FORMAT, srccaps);
 
-    intersect = gst_caps_intersect (srccaps, filter);
+    intersect = gst_caps_intersect (filter, srccaps);
     GST_DEBUG_OBJECT (pad, "Intersected caps %" GST_PTR_FORMAT, intersect);
 
     gst_caps_unref (srccaps);
