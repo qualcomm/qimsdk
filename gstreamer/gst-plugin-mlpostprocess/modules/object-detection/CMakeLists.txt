@@ -129,7 +129,7 @@ target_include_directories(${TARGET_NAME} PUBLIC
 )
 
 target_link_libraries(${TARGET_NAME} PRIVATE
-  ${OPENCV_LIBRARIES}
+  ${OPENCV_LINK_LIBRARIES}
 )
 
 install(
