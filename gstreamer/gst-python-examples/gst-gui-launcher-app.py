@@ -857,26 +857,27 @@ class DemoWindow(Gtk.Window):
                 else:
                     in_src = f"v4l2src io-mode=dmabuf-import device={found_device} ! video/x-raw,width=640,height=480,framerate={framerate}/1"
                 pipeline = f"gst-launch-1.0 -e \
-                    qtimlvconverter name=palm_pre \
-                    qtimltflite name=palm_inf delegate=gpu model={models_dir}/palm_detection.tflite \
-                    qtimlpostprocess name=palm_post module=palmd labels={labels_dir}/palmd_labels.json settings={labels_dir}/palmd_settings.json results=1 \
-                    qtimetatransform name=metatransform module=roi-palmd \
-                    qtimlvconverter name=hand_pre mode=roi-batch-non-cumulative \
-                    qtimltflite name=hand_inf delegate=gpu model={models_dir}/hand_landmark.tflite \
-                    qtimlpostprocess name=hand_post module=hlandmark labels={labels_dir}/hlandmark_labels.json settings={labels_dir}/hlandmark_settings.json results=6 \
-                    qtimlpostprocess name=gesture_pre module=tensor results=6 \
-                    qtimltflite name=gesture_embed delegate=gpu model={models_dir}/gesture_embedder.tflite \
-                    qtimltflite name=gesture_class delegate=gpu model={models_dir}/canned_gesture_classifier.tflite \
-                    qtimlpostprocess name=gesture_post module=mobilenet labels={labels_dir}/gesture_labels.json results=8 \
+                    qtimlvconverter name=stage_01_preproc \
+                    qtimltflite name=stage_01_inference delegate=gpu model={models_dir}/palm_detection.tflite \
+                    qtimlpostprocess name=stage_01_postproc results=1 module=palmd labels={labels_dir}/palmd_labels.json settings={labels_dir}/palmd_settings.json \
+                    qtimlvconverter name=stage_02_preproc mode=roi-batch-non-cumulative \
+                    qtimltflite name=stage_02_inference delegate=gpu model={models_dir}/hand_landmark.tflite \
+                    qtimlpostprocess name=stage_02_1_postproc results=6 module=hlandmark labels={labels_dir}/hlandmark_labels.json settings={labels_dir}/hlandmark_settings.json \
+                    qtimlpostprocess name=stage_02_2_postproc results=6 module=tensor \
+                    qtimltflite name=stage_03_1_inference delegate=gpu model={models_dir}/gesture_embedder.tflite \
+                    qtimltflite name=stage_03_2_inference delegate=gpu model={models_dir}/canned_gesture_classifier.tflite \
+                    qtimlpostprocess name=stage_03_postproc results=8 module=mobilenet labels={labels_dir}/gesture_labels.json \
                     " + in_src +  " ! qtivtransform ! video/x-raw ! queue ! tee name=t_split_1 \
-                    t_split_1. ! queue ! metamux_1. \
-                    t_split_1. ! queue ! palm_pre. palm_pre. ! queue ! palm_inf. palm_inf. ! queue ! palm_post. palm_post. ! text/x-raw ! queue ! metamux_1. \
-                    qtimetamux name=metamux_1 ! queue ! metatransform. metatransform. ! queue ! tee name=t_split_2 \
-                    t_split_2. ! queue ! metamux_2. \
-                    t_split_2. ! queue ! hand_pre. hand_pre. ! queue ! hand_inf. hand_inf. ! queue ! tee name=t_split_3 \
-                    t_split_3. ! queue ! hand_post. hand_post. ! text/x-raw ! queue ! metamux_2. \
-                    t_split_3. ! queue ! gesture_pre. gesture_pre. ! queue ! gesture_embed. gesture_embed. ! queue ! gesture_class. gesture_class. ! queue ! gesture_post. gesture_post. ! text/x-raw ! queue ! metamux_2. \
-                    qtimetamux name=metamux_2 ! queue ! qtivoverlay ! queue ! gtksink sync=false"
+                    t_split_1. ! queue ! qtimetamux name=metamux_1 ! queue ! tee name=t_split_2 \
+                    t_split_1. ! queue ! stage_01_preproc. stage_01_preproc. ! queue ! stage_01_inference. \
+                    stage_01_inference. ! queue ! stage_01_postproc. stage_01_postproc. ! text/x-raw ! queue ! metamux_1. \
+                    t_split_2. ! queue ! qtimetamux name=metamux_2 ! queue ! qtivoverlay ! queue ! gtksink sync=false \
+                    t_split_2. ! queue ! stage_02_preproc. stage_02_preproc. ! queue ! stage_02_inference. \
+                    stage_02_inference. ! queue ! tee name=t_split_3 \
+                    t_split_3. ! queue ! stage_02_1_postproc. stage_02_1_postproc. ! text/x-raw ! queue ! metamux_2. \
+                    t_split_3. ! queue ! stage_02_2_postproc. stage_02_2_postproc. ! queue ! \
+                    stage_03_1_inference. stage_03_1_inference. ! stage_03_2_inference. \
+                    stage_03_2_inference. ! stage_03_postproc. stage_03_postproc. ! text/x-raw ! metamux_2."
             elif application == "Multistream":
                 pipeline = f"gst-launch-1.0 -e qtivcomposer name=mixer \
                     sink_0::position='<0, 0>' sink_0::dimensions='<960, 540>' \
