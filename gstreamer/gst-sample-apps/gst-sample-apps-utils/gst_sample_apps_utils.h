@@ -18,6 +18,8 @@
 
 #define SOC_DEV_PATH_PRIMARY "/sys/devices/soc0/soc_id"
 #define SOC_DEV_PATH_SECONDARY "/sys/devices/system/soc/soc0/id"
+#define SOC_DEV_PATH_SOC1 "/sys/devices/soc1/soc_id"
+#define SOC_ID_JEP106_TAG "jep106"
 #define CHIPSET_BUFFER_SIZE 32
 
 G_BEGIN_DECLS

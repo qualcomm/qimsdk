@@ -470,28 +470,46 @@ create_camera_source_bin (const gchar * bin_name)
   return src_bin;
 }
 
-SocId GetSocId() {
-    SocId id = kInvalid;
+// ReadSysfs
+// @brief  Read a sysfs file into buf; caller must pass a zeroed buffer
+// @return TRUE on success, FALSE on open/read failure or empty file
+static gboolean
+ReadSysfs (const char * path, char * buf, size_t size)
+{
+  int fd = open (path, O_RDONLY | O_CLOEXEC);
+  ssize_t ret;
 
-    int soc_fd = -1;
-    char buf[CHIPSET_BUFFER_SIZE] = {0};
+  if (fd < 0)
+    return FALSE;
 
-    if (access (SOC_DEV_PATH_PRIMARY, F_OK) == 0) {
-        soc_fd = open (SOC_DEV_PATH_PRIMARY, O_RDONLY);
-    } else {
-        soc_fd = open (SOC_DEV_PATH_SECONDARY, O_RDONLY);
-    }
+  ret = read (fd, buf, size - 1);
+  close (fd);
 
-    if (soc_fd >= 0) {
-        int ret = read (soc_fd, buf, sizeof (buf) - 1);
-        if (ret > 0) {
-            buf[ret] = '\0';
-            id = (SocId) atoi (buf);
-        }
-        close(soc_fd);
-    }
+  return ret > 0;
+}
 
-    return id;
+SocId
+GetSocId ()
+{
+  SocId id = kInvalid;
+  char buf[CHIPSET_BUFFER_SIZE] = {0};
+
+  // Try the primary path first, fall back to the secondary on any failure
+  if (!ReadSysfs (SOC_DEV_PATH_PRIMARY, buf, sizeof (buf))) {
+    memset (buf, 0, sizeof (buf));
+    if (!ReadSysfs (SOC_DEV_PATH_SECONDARY, buf, sizeof (buf)))
+      return id;
+  }
+
+  if (strncmp (buf, SOC_ID_JEP106_TAG, strlen (SOC_ID_JEP106_TAG)) == 0) {
+    memset (buf, 0, sizeof (buf));
+    // soc0 reports a jep106 string; the SoC id is available in soc1 (optee)
+    if (!ReadSysfs (SOC_DEV_PATH_SOC1, buf, sizeof (buf)))
+      return id;
+  }
+
+  id = (SocId) atoi (buf);
+  return id;
 }
 
 gboolean

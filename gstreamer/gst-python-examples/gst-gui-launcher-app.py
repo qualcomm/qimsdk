@@ -122,6 +122,8 @@ QDEMO_MEDIA_DIR = os.path.join(QDEMO_HOME, "media")
 MAX_VIDEO_DEVICES = 32
 SOC_DEV_PATH_PRIMARY = "/sys/devices/soc0/soc_id"
 SOC_DEV_PATH_SECONDARY = "/sys/devices/system/soc/soc0/id"
+SOC_DEV_PATH_SOC1 = "/sys/devices/soc1/soc_id"
+SOC_ID_JEP106_TAG = "jep106"
 CAMX_SOCKET_PATH = "/run/cam_server/le_cam_socket"
 
 def setup_qdemo_dirs():
@@ -129,6 +131,15 @@ def setup_qdemo_dirs():
     os.makedirs(QDEMO_MODELS_DIR, exist_ok=True)
     os.makedirs(QDEMO_LABELS_DIR, exist_ok=True)
     os.makedirs(QDEMO_MEDIA_DIR, exist_ok=True)
+
+def read_sysfs(path):
+    """Return the stripped contents of a sysfs file, or None on failure/empty."""
+    try:
+        with open(path, "r", encoding="ascii") as sysfs_file:
+            data = sysfs_file.read().strip()
+    except (OSError, UnicodeDecodeError):
+        return None
+    return data or None
 
 class DemoWindow(Gtk.Window):
     def __init__(self):
@@ -315,13 +326,25 @@ class DemoWindow(Gtk.Window):
         self.add(grid)
 
     def get_soc_id(self):
-        """Read the SoC ID from sysfs. Returns 0 and shows a warning on failure."""
-        soc_path = SOC_DEV_PATH_PRIMARY if os.path.exists(SOC_DEV_PATH_PRIMARY) else SOC_DEV_PATH_SECONDARY
+        """Read the SoC ID from sysfs. Returns 0 and prints a warning on failure."""
+        # Try the primary path first, fall back to the secondary on any failure
+        data = read_sysfs(SOC_DEV_PATH_PRIMARY)
+        if data is None:
+            data = read_sysfs(SOC_DEV_PATH_SECONDARY)
+
+        # soc0 may report a jep106 string; the SoC id is then available in soc1 (optee)
+        if data is not None and data.startswith(SOC_ID_JEP106_TAG):
+            data = read_sysfs(SOC_DEV_PATH_SOC1)
+
+        if data is None:
+            print("WARNING: Failed to read SoC ID from "
+                  f"{SOC_DEV_PATH_PRIMARY} or {SOC_DEV_PATH_SECONDARY}")
+            return 0
+
         try:
-            with open(soc_path, "r", encoding="ascii") as soc_file:
-                return int(soc_file.read().strip())
-        except (OSError, ValueError) as exc:
-            print(f"WARNING: Failed to read SoC ID from {soc_path}: {exc}")
+            return int(data)
+        except ValueError as exc:
+            print(f"WARNING: Invalid SoC ID '{data}': {exc}")
             return 0
 
     def is_v66_arch(self, soc_id: int):
