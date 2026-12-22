@@ -1089,6 +1089,16 @@ gst_metamux_worker_task (gpointer userdata)
     goto cleanup;
   }
 
+  // A tee may still share the buffer with its other branches. Keep the
+  // original alive, as its release may hand the memory back to its producer.
+  if (muxer->metapads != NULL && !gst_buffer_is_writable (buffer)) {
+    GstBuffer *copy = gst_buffer_copy (buffer);
+
+    gst_buffer_add_parent_buffer_meta (copy, buffer);
+    gst_buffer_unref (buffer);
+    buffer = copy;
+  }
+
   time = gst_util_get_timestamp ();
 
   // Iterate over all of the data pad queues and extract available data.
