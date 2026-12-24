@@ -362,6 +362,18 @@ gst_gles_create_surface (GstGlesVideoConverter * convert, const gchar * directio
 
   surface.format = format;
 
+  if (GST_VIDEO_INFO_IS_YUV (info)) {
+    const GstVideoColorimetry *colorimetry = &GST_VIDEO_INFO_COLORIMETRY (info);
+
+    // There is no full range BT.709 mode, a wrong range is worse than the matrix.
+    if (colorimetry->range == GST_VIDEO_COLOR_RANGE_0_255)
+      surface.format |= ::ib2c::ColorMode::kBT601FullRange;
+    else if (colorimetry->matrix == GST_VIDEO_COLOR_MATRIX_BT709)
+      surface.format |= ::ib2c::ColorMode::kBT709;
+    else
+      surface.format |= ::ib2c::ColorMode::kBT601;
+  }
+
   n_planes = GST_VIDEO_INFO_N_PLANES (info);
   n_views = GST_VIDEO_INFO_VIEWS (info);
 
