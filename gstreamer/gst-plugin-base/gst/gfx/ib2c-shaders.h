@@ -140,22 +140,23 @@ void main() {
     vec4 source = stageInput ? texture(stageTex, texCoord) : texture(extTex, texCoord);
     source = clamp(source, 0.0, 1.0);
 
-    yuvCscStandardEXT csStandard = itu_601;
+    vec3 color = vec3(0.0);
 
+    // Use constants, not every driver honors a variable for the standard.
     switch (colorSpace)
     {
         case (1 << 9):
-            csStandard = itu_601;
+            color = rgb_2_yuv(source.rgb, itu_601);
             break;
         case (2 << 9):
-            csStandard = itu_601_full_range;
+            color = rgb_2_yuv(source.rgb, itu_601_full_range);
             break;
         case (3 << 9):
-            csStandard = itu_709;
+            color = rgb_2_yuv(source.rgb, itu_709);
             break;
     }
 
-    outColor = vec4(rgb_2_yuv(source.rgb, csStandard), 1.0);
+    outColor = vec4(color, 1.0);
 }
 )";
 
