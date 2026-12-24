@@ -50,7 +50,7 @@ def cam_loop(stop_event, inwidth, inheight, outwidth, outheight, camera_id):
         f"video/x-raw,format=NV12,width={inwidth},height={inheight},framerate=30/1 ! "
         "queue ! "
         "qtivtransform ! "
-        "video/x-raw,format=RGBA ! "
+        "video/x-raw,format=BGRA ! "
         "appsink"
     )
 
