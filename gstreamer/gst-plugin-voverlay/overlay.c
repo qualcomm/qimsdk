@@ -448,7 +448,8 @@ gst_cairo_draw_setup (GstVideoBlit * blit, GstVideoFrame * frame,
   }
 
   switch (GST_VIDEO_FRAME_FORMAT (frame)) {
-    case GST_VIDEO_FORMAT_BGRA:
+    // Cairo stores BGRA, red and blue are given to it in reverse order.
+    case GST_VIDEO_FORMAT_RGBA:
       format = CAIRO_FORMAT_ARGB32;
       break;
     case GST_VIDEO_FORMAT_BGRx:
@@ -1280,7 +1281,7 @@ gst_overlay_handle_image_entry (GstVOverlay * overlay, GstVideoBlit * blit,
   GError *error = NULL;
   gchar *contents = NULL, *data = NULL;
   GstVideoRectangle source = {0}, *destination = NULL;
-  gint x = 0, num = 0, id = 0;
+  gint x = 0, y = 0, num = 0, id = 0;
 
   if (!gst_video_frame_map (&vframe, blit->info, blit->buffer,
       GST_MAP_READWRITE | GST_VIDEO_FRAME_MAP_FLAG_NO_REF)) {
@@ -1327,9 +1328,16 @@ gst_overlay_handle_image_entry (GstVOverlay * overlay, GstVideoBlit * blit,
 
   data = GST_VIDEO_FRAME_PLANE_DATA (&vframe, 0);
 
-  for (x = 0; x < simage->height; x++, num += (simage->width * 4)) {
-    id = x * GST_VIDEO_FRAME_PLANE_STRIDE (&vframe, 0);
-    memcpy (&data[id], &contents[num], (simage->width * 4));
+  // The file is BGRA and the overlay buffer RGBA.
+  for (y = 0; y < simage->height; y++) {
+    id = y * GST_VIDEO_FRAME_PLANE_STRIDE (&vframe, 0);
+
+    for (x = 0; x < simage->width; x++, id += 4, num += 4) {
+      data[id] = contents[num + 2];
+      data[id + 1] = contents[num + 1];
+      data[id + 2] = contents[num];
+      data[id + 3] = contents[num + 3];
+    }
   }
 
   gst_video_frame_unmap (&vframe);
@@ -2364,7 +2372,7 @@ gst_overlay_set_caps (GstBaseTransform * base, GstCaps * incaps,
       return FALSE;
     }
 
-    caps = gst_caps_new_simple ("video/x-raw", "format", G_TYPE_STRING, "BGRA",
+    caps = gst_caps_new_simple ("video/x-raw", "format", G_TYPE_STRING, "RGBA",
         "width", G_TYPE_INT, width, "height", G_TYPE_INT, height, NULL);
 
     if (overlay->ovlpools[ovltype] != NULL) {
