@@ -41,6 +41,8 @@
 #define GBM_FORMAT_BGR323232F     fourcc_mod_code_qti(QCOM, 57)
 
 
+#include <algorithm>
+
 #include "ib2c-formats.h"
 #include "ib2c-utils.h"
 
@@ -515,13 +517,25 @@ uint32_t Format::ToYuvColor(uint32_t color, uint32_t colorspace) {
   uint8_t blue = (color >> 8) & 0xFF;
   uint8_t alpha = color & 0xFF;
 
-  uint32_t y = (red * kr) + (green * kg) + (blue * kb);
-  uint32_t u = 128 + (red * (-(kr / (1.0 - kb)) / 2)) +
+  float y = (red * kr) + (green * kg) + (blue * kb);
+  float u = (red * (-(kr / (1.0 - kb)) / 2)) +
       (green * (-(kg / (1.0 - kb)) / 2)) + (blue * 0.5);
-  uint32_t v = 128 + (red * 0.5) + (green * (-(kg / (1.0 - kr)) / 2)) +
+  float v = (red * 0.5) + (green * (-(kg / (1.0 - kr)) / 2)) +
       (blue * (-(kb / (1.0 - kr)) / 2));
 
-  return (y << 24) + (u << 16) + (v << 8) + alpha;
+  // All but the full range color space use 16-235 for Y and 16-240 for U and V.
+  if (colorspace != ColorMode::kBT601FullRange) {
+    y = 16 + y * 219 / 255;
+    u = u * 224 / 255;
+    v = v * 224 / 255;
+  }
+
+  auto level = [](float value) -> uint32_t {
+    return std::min(value + 0.5f, 255.0f);
+  };
+
+  return (level(y) << 24) + (level(128 + u) << 16) + (level(128 + v) << 8) +
+      alpha;
 }
 
 } // namespace ib2c
