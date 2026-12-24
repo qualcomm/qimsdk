@@ -184,13 +184,13 @@ void main() {
     switch (colorSpace)
     {
         case (1 << 9):
-            luminosity = 0.299 * source.r + 0.587 * source.g + 0.114 * source.b;
+            luminosity = 0.2568 * source.r + 0.5041 * source.g + 0.0979 * source.b + 0.0627;
             break;
         case (2 << 9):
             luminosity = 0.299 * source.r + 0.587 * source.g + 0.114 * source.b;
             break;
         case (3 << 9):
-            luminosity = 0.2126 * source.r + 0.7152 * source.g + 0.0722 * source.b;
+            luminosity = 0.1826 * source.r + 0.6142 * source.g + 0.0620 * source.b + 0.0627;
             break;
     }
 
@@ -226,16 +226,16 @@ void main() {
     switch (colorSpace)
     {
         case (1 << 9):
-            cr = -0.147 * source.r - 0.289 * source.g + 0.436 * source.b + 0.5;
-            cb = 0.615 * source.r - 0.515 * source.g - 0.100 * source.b + 0.5;
+            cr = -0.1482 * source.r - 0.2910 * source.g + 0.4392 * source.b + 0.502;
+            cb = 0.4392 * source.r - 0.3678 * source.g - 0.0714 * source.b + 0.502;
             break;
         case (2 << 9):
-            cr = -0.169 * source.r - 0.331 * source.g + 0.500 * source.b + 0.5;
-            cb = 0.500 * source.r - 0.419 * source.g - 0.081 * source.b + 0.5;
+            cr = -0.169 * source.r - 0.331 * source.g + 0.500 * source.b + 0.502;
+            cb = 0.500 * source.r - 0.419 * source.g - 0.081 * source.b + 0.502;
             break;
         case (3 << 9):
-            cr = -0.1146 * source.r - 0.3854 * source.g + 0.5000 * source.b + 0.5;
-            cb = 0.5000 * source.r - 0.4542 * source.g - 0.0458 * source.b + 0.5;
+            cr = -0.1006 * source.r - 0.3386 * source.g + 0.4392 * source.b + 0.502;
+            cb = 0.4392 * source.r - 0.3989 * source.g - 0.0403 * source.b + 0.502;
             break;
     }
 
