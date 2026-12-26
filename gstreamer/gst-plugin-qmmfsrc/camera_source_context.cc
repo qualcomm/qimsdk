@@ -110,6 +110,11 @@ struct _GstQmmfContext {
   /// User provided private data to be called with the callback.
   gpointer          userdata;
 
+  /// Number of video buffers which are not back at the recorder yet.
+  gint              n_buffers;
+  /// Pads with a stopped track, which is deleted when its buffers are back.
+  GList             *stopped_pads;
+
   /// Device status change information
   guint32           device_status_camera_id;
   gboolean          device_status_is_present;
@@ -849,6 +854,10 @@ qmmfsrc_gst_buffer_release (GstStructure * structure)
 
       g_mutex_unlock (&context->metadata_lock);
     }
+
+    // Last, a delete that sees zero must not run beside this.
+    if (gst_structure_has_field (structure, "track"))
+      g_atomic_int_add (&context->n_buffers, -1);
   }
 
   gst_structure_free (structure);
@@ -1175,6 +1184,7 @@ qmmfsrc_gst_buffer_new_wrapped (GstQmmfContext * context, GstPad * pad,
       "track", G_TYPE_UINT, GST_QMMFSRC_VIDEO_PAD (pad)->id,
       NULL
     );
+    g_atomic_int_inc (&context->n_buffers);
   }
 
   gst_structure_set (structure,
@@ -1772,6 +1782,8 @@ gst_qmmf_context_free (GstQmmfContext * context)
   context->recorder->Disconnect ();
   delete context->recorder;
 
+  g_list_free_full (context->stopped_pads, gst_object_unref);
+
   gst_structure_free (context->defogtable);
   gst_structure_free (context->exptable);
   gst_structure_free (context->ltmdata);
@@ -2089,6 +2101,9 @@ gst_qmmf_context_close (GstQmmfContext * context)
   gint status = 0;
 
   GST_TRACE ("Closing QMMF context");
+
+  if (!gst_qmmf_context_delete_stopped_streams (context))
+    return FALSE;
 
   status = recorder->StopCamera (context->camera_id);
   QMMFSRC_RETURN_VAL_IF_FAIL (NULL, status == 0, FALSE,
@@ -2414,6 +2429,58 @@ gst_qmmf_context_delete_video_stream (GstQmmfContext * context, GstPad * pad)
   context->state = GST_STATE_READY;
 
   GST_TRACE ("QMMF context track deleted");
+
+  return TRUE;
+}
+
+gboolean
+gst_qmmf_context_has_video_buffers (GstQmmfContext * context)
+{
+  // These have no owner who could give them back.
+  gst_qmmf_context_cleanup_all_pending_buffers (context);
+
+  return g_atomic_int_get (&context->n_buffers) > 0;
+}
+
+void
+gst_qmmf_context_delete_video_stream_later (GstQmmfContext * context,
+    GstPad * pad)
+{
+  GST_INFO ("Buffers are still in use, delete the stream of pad %s later",
+      GST_PAD_NAME (pad));
+
+  // The callbacks of the track use the pad, and it can be released before.
+  context->stopped_pads =
+      g_list_append (context->stopped_pads, gst_object_ref (pad));
+
+  context->state = GST_STATE_READY;
+}
+
+gboolean
+gst_qmmf_context_delete_stopped_streams (GstQmmfContext * context)
+{
+  gint64 end = g_get_monotonic_time () + 5 * G_TIME_SPAN_SECOND;
+  GstPad *pad = NULL;
+
+  // The recorder cannot repeat a delete which gave up on a buffer, so do not
+  // ask it before all are back.
+  while (context->stopped_pads != NULL &&
+      gst_qmmf_context_has_video_buffers (context)) {
+    QMMFSRC_RETURN_VAL_IF_FAIL (NULL, g_get_monotonic_time () < end, FALSE,
+        "Video buffers are still in use!");
+    g_usleep (20000);
+  }
+
+  while (context->stopped_pads != NULL) {
+    pad = GST_PAD (context->stopped_pads->data);
+
+    if (!gst_qmmf_context_delete_video_stream (context, pad))
+      return FALSE;
+
+    context->stopped_pads =
+        g_list_delete_link (context->stopped_pads, context->stopped_pads);
+    gst_object_unref (pad);
+  }
 
   return TRUE;
 }

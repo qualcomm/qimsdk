@@ -854,7 +854,7 @@ qmmfsrc_create_stream (GstQmmfSrc * qmmfsrc)
 static gboolean
 qmmfsrc_delete_stream (GstQmmfSrc * qmmfsrc)
 {
-  gboolean success = FALSE;
+  gboolean success = FALSE, busy = FALSE;
   gpointer key;
   GstPad *pad;
   GList *list = NULL;
@@ -879,9 +879,19 @@ qmmfsrc_delete_stream (GstQmmfSrc * qmmfsrc)
         "Image stream deletion failed!");
   }
 
+  // A sink may keep a buffer until the NULL state, appsink does so with its
+  // preroll buffer. A track also waits for the buffers of its linked tracks,
+  // so either all are deleted now or none.
+  busy = gst_qmmf_context_has_video_buffers (qmmfsrc->context);
+
   for (list = qmmfsrc->vidindexes; list != NULL; list = list->next) {
     key = list->data;
     pad = GST_PAD (g_hash_table_lookup (qmmfsrc->srcpads, key));
+
+    if (busy) {
+      gst_qmmf_context_delete_video_stream_later (qmmfsrc->context, pad);
+      continue;
+    }
 
     success = gst_qmmf_context_delete_video_stream (qmmfsrc->context, pad);
     QMMFSRC_RETURN_VAL_IF_FAIL (qmmfsrc, success, FALSE,
@@ -1113,6 +1123,11 @@ qmmfsrc_change_state (GstElement * element, GstStateChange transition)
       qmmfsrc->isplugged = TRUE;
       break;
     case GST_STATE_CHANGE_READY_TO_PAUSED:
+      if (!gst_qmmf_context_delete_stopped_streams (qmmfsrc->context)) {
+        GST_ELEMENT_ERROR (qmmfsrc, STREAM, FAILED,
+          ("Failed to delete stream!"), NULL);
+        return GST_STATE_CHANGE_FAILURE;
+      }
       if (!qmmfsrc_create_stream (qmmfsrc)) {
         GST_ELEMENT_ERROR (qmmfsrc, STREAM, FAILED,
           ("Failed to create stream!"), NULL);

@@ -147,6 +147,16 @@ GST_API gboolean
 gst_qmmf_context_delete_video_stream (GstQmmfContext * context, GstPad * pad);
 
 GST_API gboolean
+gst_qmmf_context_has_video_buffers (GstQmmfContext * context);
+
+GST_API void
+gst_qmmf_context_delete_video_stream_later (GstQmmfContext * context,
+                                            GstPad * pad);
+
+GST_API gboolean
+gst_qmmf_context_delete_stopped_streams (GstQmmfContext * context);
+
+GST_API gboolean
 gst_qmmf_context_create_image_stream (GstQmmfContext * context, GstPad * pad);
 
 GST_API gboolean
