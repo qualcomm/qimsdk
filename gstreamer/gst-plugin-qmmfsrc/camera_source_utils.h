@@ -521,6 +521,10 @@ GType             gst_qmmf_buffer_pool_get_type      (void);
 
 GstBufferPool *   gst_qmmf_buffer_pool_new           (void);
 
+// Takes the caps over, returns them with full range BT.601 if the peer allows
+// it. The format is the one to take from a list.
+GstCaps * gst_qmmfsrc_prefer_full_range (GstCaps * caps, const gchar * format);
+
 G_END_DECLS
 
 #endif // __GST_CAMERASRC_UTILS_H__

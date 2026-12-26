@@ -1436,3 +1436,51 @@ gst_qmmf_boost_with_perflock(const gint duration_ms)
 
   return ret >= 0;
 }
+
+GstCaps *
+gst_qmmfsrc_prefer_full_range (GstCaps * caps, const gchar * format)
+{
+  GstCaps *full = NULL;
+  GstStructure *structure = NULL, *known = NULL;
+  const gchar *string = NULL;
+  gboolean success = FALSE;
+
+  // GStreamer before 1.18 does not know the transfer function of BT.601.
+  if (!GST_CHECK_VERSION (1, 18, 0) || gst_caps_is_empty (caps) ||
+      gst_caps_is_any (caps))
+    return caps;
+
+  full = gst_caps_copy_nth (caps, 0);
+  structure = gst_caps_get_structure (full, 0);
+
+  // The V4L2 elements list full range BT.601 as 1:4:16:3. They take 1:4:16:4
+  // in a structure without colorimetry, but have that one for every driver.
+  known = gst_structure_new_from_string (
+      "video/x-raw, colorimetry = (string) { 1:4:16:4, 1:4:16:3 }");
+
+  if (gst_structure_can_intersect (structure, known)) {
+    // Fixate like the pads do, HDR and RGB keep their colorimetry.
+    gst_structure_fixate_field_string (structure, "format", format);
+
+    if (gst_structure_has_field (structure, "colorimetry"))
+      gst_structure_fixate_field_string (structure, "colorimetry",
+          GST_VIDEO_COLORIMETRY_BT601);
+
+    string = gst_structure_get_string (structure, "colorimetry");
+    success = g_strcmp0 (string, "1:6:15:7") != 0 &&
+        g_strcmp0 (string, "1:6:14:7") != 0;
+
+    string = gst_structure_get_string (structure, "format");
+    success &= !GST_VIDEO_FORMAT_INFO_IS_RGB (
+        gst_video_format_get_info (gst_video_format_from_string (string)));
+
+    gst_structure_set (structure, "colorimetry", G_TYPE_STRING, "1:4:16:4",
+        NULL);
+    success &= gst_caps_is_subset (full, caps);
+  }
+
+  gst_structure_free (known);
+  gst_caps_unref (success ? caps : full);
+
+  return success ? full : caps;
+}

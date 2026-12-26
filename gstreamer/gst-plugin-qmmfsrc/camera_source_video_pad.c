@@ -362,6 +362,7 @@ video_pad_update_params (GstPad * pad, GstStructure * structure)
   gint format = GST_VIDEO_FORMAT_UNKNOWN, codec = GST_VIDEO_CODEC_NONE;
   gdouble framerate = 0.0;
   gboolean reconfigure = FALSE;
+  const gchar *colorimetry = NULL;
 
   GST_QMMFSRC_VIDEO_PAD_LOCK (pad);
 
@@ -433,16 +434,11 @@ video_pad_update_params (GstPad * pad, GstStructure * structure)
   vpad->format = format;
   vpad->codec = codec;
 
-  if (gst_structure_has_field (structure, "colorimetry")) {
-    const gchar *string = gst_structure_get_string (structure, "colorimetry");
-    gchar *new_colorimetry = g_strdup (string);
+  colorimetry = gst_structure_get_string (structure, "colorimetry");
+  reconfigure |= (g_strcmp0 (colorimetry, vpad->colorimetry) != 0);
 
-    reconfigure |= (g_strcmp0 (string, vpad->colorimetry) != 0);
-
-    if (vpad->colorimetry != NULL)
-      g_free (vpad->colorimetry);
-    vpad->colorimetry = new_colorimetry;
-  }
+  g_free (vpad->colorimetry);
+  vpad->colorimetry = g_strdup (colorimetry);
 
   GST_QMMFSRC_VIDEO_PAD_UNLOCK (pad);
 
@@ -583,6 +579,8 @@ qmmfsrc_video_pad_fixate_caps (GstPad * pad)
   // Get the negotiated caps between the pad and its peer.
   caps = gst_pad_get_allowed_caps (pad);
   g_return_val_if_fail (caps != NULL, FALSE);
+
+  caps = gst_qmmfsrc_prefer_full_range (caps, DEFAULT_VIDEO_RAW_FORMAT);
 
   // need to update some params, so mark it writable here
   caps = gst_caps_make_writable (caps);

@@ -278,6 +278,8 @@ image_pad_update_params (GstPad * pad, GstStructure *structure)
   gint format = GST_VIDEO_FORMAT_UNKNOWN, codec = GST_IMAGE_CODEC_NONE;
   gdouble framerate = 0.0;
   gboolean reconfigure = FALSE;
+  const gchar *colorimetry = NULL;
+  GstImageSubFormat subformat = GST_IMAGE_SUBFORMAT_NONE;
 
   GST_QMMFSRC_IMAGE_PAD_LOCK (pad);
 
@@ -349,27 +351,20 @@ image_pad_update_params (GstPad * pad, GstStructure *structure)
   ipad->format = format;
   ipad->codec = codec;
 
-  if (gst_structure_has_field (structure, "subformat")) {
-    const gchar *string = gst_structure_get_string (structure, "subformat");
-    GstImageSubFormat subformat = (g_strcmp0 (string, "heif") == 0) ?
-        GST_IMAGE_SUBFORMAT_HEIF : GST_IMAGE_SUBFORMAT_NONE;
+  if (g_strcmp0 (gst_structure_get_string (structure, "subformat"),
+          "heif") == 0)
+    subformat = GST_IMAGE_SUBFORMAT_HEIF;
 
-    // Raise the reconfiguation flag if subformat changed.
-    reconfigure |= (subformat != ipad->subformat);
+  // Raise the reconfiguation flag if subformat changed.
+  reconfigure |= (subformat != ipad->subformat);
 
-    ipad->subformat = subformat;
-  }
+  ipad->subformat = subformat;
 
-  if (gst_structure_has_field (structure, "colorimetry")) {
-    const gchar *string = gst_structure_get_string (structure, "colorimetry");
-    gchar *new_colorimetry = g_strdup (string);
+  colorimetry = gst_structure_get_string (structure, "colorimetry");
+  reconfigure |= (g_strcmp0 (colorimetry, ipad->colorimetry) != 0);
 
-    reconfigure |= (g_strcmp0 (string, ipad->colorimetry) != 0);
-
-    if (ipad->colorimetry != NULL)
-      g_free (ipad->colorimetry);
-    ipad->colorimetry = new_colorimetry;
-  }
+  g_free (ipad->colorimetry);
+  ipad->colorimetry = g_strdup (colorimetry);
 
   GST_QMMFSRC_IMAGE_PAD_UNLOCK (pad);
 
@@ -453,6 +448,8 @@ qmmfsrc_image_pad_fixate_caps (GstPad * pad)
   // Get the negotiated caps between the pad and its peer.
   caps = gst_pad_get_allowed_caps (pad);
   g_return_val_if_fail (caps != NULL, FALSE);
+
+  caps = gst_qmmfsrc_prefer_full_range (caps, DEFAULT_IMAGE_RAW_FORMAT);
 
   // Immediately return the fetched caps if they are fixed.
   if (gst_caps_is_fixed (caps)) {

@@ -2432,6 +2432,12 @@ gst_qmmf_context_create_image_stream (GstQmmfContext * context, GstPad * pad)
 
   GST_QMMFSRC_IMAGE_PAD_LOCK (ipad);
   colorimetry = qmmfsrc_gst_get_stream_colorimetry (ipad->colorimetry);
+
+  // Raw images are full range with kBT601 already, and not every build of the
+  // service can allocate kBT601FULL images.
+  if (colorimetry == ::qmmf::recorder::Colorimetry::kBT601FULL)
+    colorimetry = ::qmmf::recorder::Colorimetry::kBT601;
+
   imgparam.colorimetry = colorimetry;
 
   imgparam.mode = ::qmmf::recorder::ImageMode::kSnapshot;
